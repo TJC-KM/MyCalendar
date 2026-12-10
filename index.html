@@ -85,6 +85,7 @@ button { font: inherit; color: inherit; }
 }
 .top-row { display: flex; align-items: center; gap: 8px; max-width: 1200px; margin: 0 auto; }
 .top-row + .top-row { margin-top: 8px; }
+.link-btn-top { display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
 .top h1 { font-size: 20px; margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .me-btn {
   flex: none; white-space: nowrap; min-height: 40px;
@@ -417,6 +418,7 @@ textarea { resize: vertical; }
     <h1>出大事行事曆</h1>
     <button class="me-btn task-btn" data-act="tasks" id="taskBtn">☑ 待辦</button>
     <button class="me-btn" data-act="family" aria-label="家人行程">🏠</button>
+    <a class="me-btn link-btn-top" id="sheetLink" href="https://docs.google.com/spreadsheets/d/1F_Y9K35er3HHPVVjgxmc6KAcQoxz3s1MH9a3EnxquyE/edit" target="_blank" rel="noopener" aria-label="打開試算表" hidden>📊</a>
     <button class="me-btn" data-act="me" id="meBtn">選擇身分</button>
   </div>
   <div class="top-row">
@@ -773,6 +775,8 @@ function renderMain() {
     b.classList.toggle('on', b.dataset.mode === mode);
   });
   $('#meBtn').textContent = state.me ? state.me + ' ▾' : '選擇身分';
+  // 試算表只給成員1（老公）的畫面放捷徑
+  $('#sheetLink').hidden = !state.me || state.me !== state.members[0];
   const openTasks = state.tasks.filter(function (t) { return t.done !== 'Y'; }).length;
   $('#taskBtn').innerHTML = '☑ 待辦' + (openTasks > 0 ? ' <b>' + openTasks + '</b>' : '');
   $('#todayBtn').classList.toggle('away', state.today < range.from || state.today > range.to);
