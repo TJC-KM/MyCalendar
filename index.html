@@ -344,14 +344,16 @@ textarea { resize: vertical; }
 .holiday-head b { font-size: 17px; }
 .holiday-head .when { color: var(--muted); font-size: 15px; }
 .holiday-head .btn { margin-left: auto; }
-.holiday-line { display: grid; grid-template-columns: 1fr auto 40px; align-items: center; gap: 10px; }
+.holiday-line { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; }
 .h-name, .h-visit { display: flex; flex-direction: column; min-width: 0; }
 .h-name b { font-size: 16px; }
 .h-name span, .h-visit small { font-size: 13px; color: var(--muted); }
 .h-visit { text-align: right; }
 .note-btn { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 18px; cursor: pointer; }
 .holiday-card { padding: 8px 10px 8px 12px; }
-.agreement-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--accent-bg); }
+.agreement-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--accent-bg); margin-bottom: 8px; }
+.agreement-card.private { background: var(--past); }
+.badge-note { font-size: 13px; color: var(--muted); }
 .agreement-text { margin-top: 6px; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
 .section-title { font-size: 15px; color: var(--muted); margin: 20px 0 6px; }
 .log { display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
@@ -1034,7 +1036,7 @@ function renderSheet(force) {
     title = '家人行程';
     body = renderFamily();
   } else if (view.type === 'noteEdit') {
-    title = view.id ? '「' + view.id + '」的說明' : '我們的約定';
+    title = noteTitle(view.id);
     body = renderNoteEdit(view.id);
   }
   const back = state.stack.length > 1
@@ -1212,7 +1214,8 @@ function renderEdit(view) {
     + '<button type="button" class="link-btn" data-act="clear-time">不用準確時間</button>'
     + '</div>'
     + '<div class="field"><span>誰參加</span>' + segHtml('who', whoOptions(), data.who) + '</div>'
-    + '<div class="field"><span>類別（兩邊的家、我們的時間會算進統計）</span>' + segHtml('category', categoryOptions(), data.category || '') + '</div>'
+    + '<div class="field"><span>類別（兩邊的家、我們的時間會算進統計）</span>' + segHtml('category', categoryOptions(), data.category || '')
+    + '<p class="hint">選了某一家，那一家長輩的唯讀連結看得到這筆的標題和日期（看不到備註和留言）。</p></div>'
     + '<label class="field"><span>備註</span><textarea name="note" rows="3" maxlength="2000">' + esc(data.note) + '</textarea></label>'
     + '<p class="hint">' + esc(hint) + '</p>'
     + '<div class="btns"><button type="submit" class="btn primary">儲存</button></div>'
@@ -1689,7 +1692,10 @@ async function loadFamily() {
   busy(1);
   try {
     const res = await api('family', {});
-    state.family = { holidays: res.holidays, events: res.events, agreement: res.agreement || '' };
+    state.family = {
+      holidays: res.holidays, events: res.events, agreement: res.agreement || '',
+      notes: res.notes || '', familyLinks: res.familyLinks || ['', ''],
+    };
     if (res.families) { state.families = res.families; }
     renderSheet(false);
   } catch (err) {
@@ -1788,17 +1794,103 @@ function visitText(day) {
   return '沒有安排';
 }
 
-function renderHolidays(year) {
-  const agreement = state.family.agreement;
-  let html = '<div class="agreement-card">'
-    + '<div class="holiday-head"><b>我們的約定</b>'
-    + '<button class="btn small" data-act="note-edit" data-name="">編輯</button></div>'
-    + (agreement
-      ? '<div class="agreement-text">' + esc(agreement) + '</div>'
-      : '<div class="hint">還沒寫。可以寫例如：春節、中秋怎麼安排；一年去花蓮幾趟；台中多久吃一次飯；每個連假至少留幾天給自己。</div>')
-    + '</div>';
+/* 政府行事曆（社群整理的人事行政總處辦公日曆，一年一個檔）：算連假、補新年度的節日日期。讀不到就略過 */
+const GOV_CALENDAR_URL = 'https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/';
+const govYears = {};
 
-  html += '<div class="section-title">' + year + ' 年的節日（✎ 可以寫每個節日的說明）</div><div class="holiday-list">';
+function loadGovYear(year) {
+  if (year in govYears) { return; }
+  govYears[year] = 'loading';
+  fetch(GOV_CALENDAR_URL + year + '.json').then(function (res) {
+    if (!res.ok) { return null; }
+    return res.json();
+  }).then(function (data) {
+    govYears[year] = Array.isArray(data) ? data : null;
+    renderSheet(false);
+  }).catch(function () {
+    govYears[year] = null;
+    renderSheet(false);
+  });
+}
+
+function govDay(item) {
+  return item.date.slice(0, 4) + '-' + item.date.slice(4, 6) + '-' + item.date.slice(6, 8);
+}
+
+/* 連續放假三天以上、裡面有節日的，算一個連假 */
+function longWeekends(days) {
+  const result = [];
+  let block = [];
+  function close() {
+    const names = [];
+    block.forEach(function (d) {
+      d.description.split('/').forEach(function (part) {
+        const name = part.trim();
+        if (name && name !== '補假' && names.indexOf(name) < 0) { names.push(name); }
+      });
+    });
+    if (block.length >= 3 && names.length > 0) {
+      result.push({ from: govDay(block[0]), to: govDay(block[block.length - 1]), days: block.length, names: names });
+    }
+    block = [];
+  }
+  days.forEach(function (d) {
+    if (d.isHoliday) {
+      block.push(d);
+    } else {
+      close();
+    }
+  });
+  close();
+  return result;
+}
+
+/* 從政府行事曆對應出節日分頁用的名稱與日期；母親節（五月第二個星期日）用算的 */
+function govHolidayDates(year, days) {
+  const dates = {};
+  const byName = { '小年夜': '小年夜', '農曆除夕': '除夕', '清明節': '清明', '端午節': '端午', '中秋節': '中秋' };
+  const spring = [];
+  days.forEach(function (d) {
+    if (byName[d.description]) { dates[byName[d.description]] = govDay(d); }
+    if (d.description === '春節') { spring.push(govDay(d)); }
+  });
+  ['初一', '初二', '初三'].forEach(function (name, i) {
+    if (spring[i]) { dates[name] = spring[i]; }
+  });
+  const may1 = parseDay(year + '-05-01').getDay();
+  dates['母親節'] = year + '-05-' + pad(1 + ((7 - may1) % 7) + 7);
+  return dates;
+}
+
+function renderHolidays(year) {
+  loadGovYear(year);
+  const gov = govYears[year];
+  let html = noteCard('@public', '給家人看的約定', '長輩連結看得到', state.family.agreement,
+    '還沒寫。可以寫例如：春節、中秋怎麼安排；一年去花蓮幾趟。')
+    + noteCard('@private', '只有我們看的筆記', '長輩看不到', state.family.notes,
+      '還沒寫。不想讓長輩看到的想法寫在這裡，例如台中多久吃一次飯、每個連假至少留幾天給自己。');
+
+  if (Array.isArray(gov)) {
+    const blocks = longWeekends(gov);
+    html += '<div class="section-title">' + year + ' 年的連假（政府行事曆）</div><div class="holiday-list">';
+    blocks.forEach(function (b) {
+      html += '<div class="holiday-card"><div class="holiday-line">'
+        + '<div class="h-name"><b>' + esc(b.names.join('、')) + '</b><span>' + esc(fmtDay(b.from) + ' ～ ' + fmtDay(b.to)) + '</span></div>'
+        + '<div class="h-visit"><b>' + b.days + ' 天</b></div><span></span></div></div>';
+    });
+    html += '</div>';
+    const govDates = govHolidayDates(year, gov);
+    const missing = state.family.holidays.filter(function (h) {
+      return !h.fixedDate && !h.dates[year] && govDates[h.name];
+    });
+    if (missing.length > 0) {
+      html += '<div class="btns"><button class="btn" data-act="fill-dates">從政府行事曆補上 ' + year + ' 年 ' + missing.length + ' 個節日日期</button></div>';
+    }
+  } else if (gov === null) {
+    html += '<p class="hint">政府的 ' + year + ' 年行事曆還沒公布（通常年中公布），或暫時讀不到。</p>';
+  }
+
+  html += '<div class="section-title">' + year + ' 年的節日（✎ 寫的說明，長輩連結也看得到）</div><div class="holiday-list">';
   state.family.holidays.forEach(function (holiday) {
     const date = holidayDate(holiday, year);
     const lastYear = holidayDate(holiday, year - 1);
@@ -1812,8 +1904,85 @@ function renderHolidays(year) {
       + '</div>';
   });
   html += '</div>';
-  html += '<p class="hint">某一天在哪一家，是看那天有沒有選了那一家的活動。日期沒填的年份要到試算表「節日」分頁補那一年的欄位；要加別的日子（例如生日）也在那裡加一列。</p>';
+  html += '<p class="hint">某一天在哪一家，是看那天有沒有選了那一家類別的活動。要加別的日子（例如生日），到試算表「節日」分頁加一列：每年同一天填「固定日期」，農曆生日每年填那一年的欄位。</p>';
+
+  html += '<div class="section-title">給長輩的唯讀連結</div><div class="holiday-list">';
+  [FAMILY1, FAMILY2].forEach(function (family, i) {
+    html += '<div class="holiday-card"><div class="holiday-line">'
+      + '<div class="h-name"><b>' + esc(state.families[i]) + '</b><span>點了只能看，不能改</span></div>'
+      + '<button class="btn small" data-act="copy-link" data-index="' + i + '">複製</button>'
+      + '<button class="btn small danger" data-act="reset-link" data-family="' + family + '" data-index="' + i + '">換掉</button>'
+      + '</div></div>';
+  });
+  html += '</div>';
+  html += '<p class="hint">長輩看得到：給家人看的約定、上面的節日紀錄（兩家都看得到）與 ✎ 說明、要去他們那一家的行程（還沒確認的會寫「還在安排」）。看不到：統計、我們的時間、筆記、一般活動、另一家的平常行程、留言和備註。連結傳出去不想給看了，按「換掉」，舊連結馬上失效。</p>';
   return html;
+}
+
+function noteCard(name, title, badge, text, placeholder) {
+  return '<div class="agreement-card' + (name === '@private' ? ' private' : '') + '">'
+    + '<div class="holiday-head"><b>' + esc(title) + '</b><span class="badge-note">' + esc(badge) + '</span>'
+    + '<button class="btn small" data-act="note-edit" data-name="' + name + '">編輯</button></div>'
+    + (text ? '<div class="agreement-text">' + esc(text) + '</div>' : '<div class="hint">' + esc(placeholder) + '</div>')
+    + '</div>';
+}
+
+let fillingDates = false;
+async function fillDates() {
+  const year = state.familyYear;
+  const gov = govYears[year];
+  if (fillingDates || !Array.isArray(gov)) { return; }
+  fillingDates = true;
+  busy(1);
+  try {
+    const res = await api('holidayDatesFill', { year: year, dates: govHolidayDates(year, gov) });
+    const govDates = govHolidayDates(year, gov);
+    res.filled.forEach(function (name) {
+      const holiday = findHoliday(name);
+      if (holiday) { holiday.dates[year] = govDates[name]; }
+    });
+    toast('補上 ' + res.filled.length + ' 個日期');
+    renderSheet(true);
+  } catch (err) {
+    handleError(err);
+  } finally {
+    fillingDates = false;
+    busy(-1);
+  }
+}
+
+function copyFamilyLink(index) {
+  const link = state.family && state.family.familyLinks ? state.family.familyLinks[index] : '';
+  if (!link) {
+    toast('還沒有連結，請重新整理', true);
+    return;
+  }
+  const done = function () { toast('已複製，可以貼到 LINE 給' + state.families[index] + '的長輩'); };
+  // LINE 內建瀏覽器常常不能直接寫剪貼簿，失敗就跳出來讓人自己複製
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(link).then(done, function () { window.prompt('複製這個連結', link); });
+  } else {
+    window.prompt('複製這個連結', link);
+  }
+}
+
+let resettingLink = false;
+async function resetFamilyLink(family, index) {
+  if (resettingLink) { return; }
+  if (!window.confirm('換掉' + state.families[index] + '的連結？已經傳出去的舊連結會馬上打不開，要再傳新的給長輩。')) { return; }
+  resettingLink = true;
+  busy(1);
+  try {
+    const res = await api('familyLinkReset', { family: family });
+    state.family.familyLinks[index] = res.link;
+    toast('已換掉，記得把新連結傳給長輩');
+    renderSheet(true);
+  } catch (err) {
+    handleError(err);
+  } finally {
+    resettingLink = false;
+    busy(-1);
+  }
 }
 
 function findHoliday(name) {
@@ -1824,23 +1993,37 @@ function findHoliday(name) {
   return null;
 }
 
-/* 編輯文字：name 空白是「我們的約定」，有名字是那個節日的說明 */
+/* 編輯文字：@public 給家人看的約定、@private 只有我們看的筆記，其他是那個節日的說明 */
 function renderNoteEdit(name) {
   let text = '';
-  let label = '我們的約定';
-  if (name) {
+  let label = '';
+  let rows = 8;
+  let max = 3000;
+  if (name === '@public') {
+    text = state.family ? state.family.agreement : '';
+    label = '給家人看的約定（長輩連結看得到）';
+  } else if (name === '@private') {
+    text = state.family ? state.family.notes : '';
+    label = '只有我們看的筆記（長輩看不到）';
+  } else {
     const holiday = findHoliday(name);
     if (!holiday) { return '<p class="empty-text">找不到這個節日</p>'; }
     text = holiday.note;
-    label = name + '的說明';
-  } else if (state.family) {
-    text = state.family.agreement;
+    label = name + '的說明（長輩連結也看得到）';
+    rows = 4;
+    max = 1000;
   }
   return '<form id="noteForm" autocomplete="off">'
-    + '<label class="field"><span>' + esc(label) + '（兩個人都看得到、都能改）</span>'
-    + '<textarea name="note" rows="' + (name ? 4 : 8) + '" maxlength="' + (name ? 1000 : 3000) + '">' + esc(text) + '</textarea></label>'
+    + '<label class="field"><span>' + esc(label) + '</span>'
+    + '<textarea name="note" rows="' + rows + '" maxlength="' + max + '">' + esc(text) + '</textarea></label>'
     + '<div class="btns"><button type="submit" class="btn primary">儲存</button></div>'
     + '</form>';
+}
+
+function noteTitle(name) {
+  if (name === '@public') { return '給家人看的約定'; }
+  if (name === '@private') { return '只有我們看的筆記'; }
+  return '「' + name + '」的說明';
 }
 
 let savingNote = false;
@@ -1851,13 +2034,16 @@ async function submitNote(form) {
   savingNote = true;
   busy(1);
   try {
-    if (view.id) {
+    if (view.id === '@public' || view.id === '@private') {
+      const which = view.id === '@private' ? 'private' : 'public';
+      const res = await api('agreementSave', { which: which, text: text });
+      if (state.family) {
+        if (which === 'private') { state.family.notes = res.agreement; } else { state.family.agreement = res.agreement; }
+      }
+    } else {
       const res = await api('holidayNote', { name: view.id, note: text });
       const holiday = findHoliday(view.id);
       if (holiday) { holiday.note = res.holiday.note; }
-    } else {
-      const res = await api('agreementSave', { text: text });
-      if (state.family) { state.family.agreement = res.agreement; }
     }
     toast('已儲存');
     backSheet();
@@ -2023,6 +2209,9 @@ document.addEventListener('click', function (e) {
   if (act === 'family-tab') { state.familyTab = target.dataset.tab; renderSheet(true); return; }
   if (act === 'family-year') { state.familyYear += Number(target.dataset.dir); renderSheet(true); return; }
   if (act === 'note-edit') { openSheet({ type: 'noteEdit', id: target.dataset.name }); return; }
+  if (act === 'fill-dates') { fillDates(); return; }
+  if (act === 'copy-link') { copyFamilyLink(Number(target.dataset.index)); return; }
+  if (act === 'reset-link') { resetFamilyLink(target.dataset.family, Number(target.dataset.index)); return; }
   if (act === 'task-toggle') { toggleTask(target.dataset.task); return; }
   if (act === 'task-edit') {
     if (!taskIsBusy(target.dataset.task)) { openSheet({ type: 'taskEdit', id: target.dataset.task }); }

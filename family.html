@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>家人行程</title>
+<meta name="theme-color" content="#4f46e5">
+<meta property="og:title" content="家人行程">
+<meta property="og:description" content="我們的約定、節日紀錄和接下來的行程">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>">
+<style>
+/* 長輩看的唯讀頁：字大、一欄、只能看 */
+:root {
+  --bg: #f5f6fa;
+  --card: #ffffff;
+  --text: #1f2937;
+  --muted: #5b6472;
+  --line: #e5e7eb;
+  --accent: #4f46e5;
+  --accent-bg: #eef2ff;
+  --ok: #15803d;
+  --ok-bg: #dcfce7;
+  --wait: #b45309;
+  --wait-bg: #fef3c7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #181b22;
+    --text: #e5e7eb;
+    --muted: #a3aab5;
+    --line: #2a2f3a;
+    --accent: #818cf8;
+    --accent-bg: #23264a;
+    --ok: #4ade80;
+    --ok-bg: #143322;
+    --wait: #fbbf24;
+    --wait-bg: #3d2e0b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  font-size: 19px;
+  line-height: 1.55;
+}
+main { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; padding-top: calc(20px + env(safe-area-inset-top)); }
+h1 { font-size: 26px; margin: 0 0 4px; }
+.sub { color: var(--muted); margin: 0 0 20px; }
+h2 { font-size: 21px; margin: 28px 0 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.list { display: flex; flex-direction: column; gap: 10px; }
+.visit { display: flex; flex-direction: column; gap: 2px; }
+.visit .when { font-size: 21px; font-weight: 700; }
+.visit .what { font-size: 18px; }
+.tag { align-self: flex-start; font-size: 16px; font-weight: 700; padding: 2px 10px; border-radius: 999px; margin-top: 4px; }
+.tag.ok { background: var(--ok-bg); color: var(--ok); }
+.tag.wait { background: var(--wait-bg); color: var(--wait); }
+.agreement { white-space: pre-wrap; word-break: break-word; background: var(--accent-bg); }
+.holiday b { font-size: 20px; }
+.holiday .years { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.holiday .years span { color: var(--muted); }
+.holiday .note { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.empty { color: var(--muted); }
+.reload {
+  display: block; width: 100%; margin-top: 28px; min-height: 56px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 19px; cursor: pointer;
+}
+.foot { color: var(--muted); font-size: 16px; margin-top: 16px; }
+.msg { margin-top: 40vh; transform: translateY(-50%); text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="app"><p class="msg">讀取中…</p></main>
+<script>
+'use strict';
+
+// 跟 index.html 用同一個 GAS 網址
+const API_URL = 'https://script.google.com/macros/s/AKfycbyyBknveyfj5RJhzzNrBOxCSrssbnPPQRrCMwsKwYVSJwxqBISvbg6tpzkU2c_Gz34/exec';
+const STORE_KEY = 'mycal.family.v1';
+
+function apiUrl() {
+  // 本機測試才允許用網址參數換後端
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+    const override = new URLSearchParams(location.search).get('api');
+    if (override) { return override; }
+  }
+  return API_URL;
+}
+const DOW = '日一二三四五六';
+
+function esc(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function parseDay(s) {
+  const p = s.split('-');
+  return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12);
+}
+function fmtDay(s) {
+  const d = parseDay(s);
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日（' + DOW[d.getDay()] + '）';
+}
+function fmtTime(ev) {
+  if (ev.startTime) { return ev.endTime ? ev.startTime + '～' + ev.endTime : ev.startTime; }
+  return ev.period || '';
+}
+/* 不是今年的日期前面加年份，例如明年的除夕 */
+function fmtVisit(ev, today) {
+  let text = fmtDay(ev.startDate);
+  if (ev.startDate.slice(0, 4) !== today.slice(0, 4)) { text = ev.startDate.slice(0, 4) + '年' + text; }
+  if (ev.endDate && ev.endDate !== ev.startDate) { text += ' ～ ' + fmtDay(ev.endDate); }
+  const time = fmtTime(ev);
+  return time ? text + ' ' + time : text;
+}
+
+/* 連結網址最後的 #f=鑰匙；記在這支手機，加到主畫面也能開 */
+function familyKey() {
+  const match = location.hash.match(/(?:^#|&)f=([A-Za-z0-9]+)/);
+  if (match) {
+    try { localStorage.setItem(STORE_KEY, match[1]); } catch (e) { /* 存不了也沒關係 */ }
+    return match[1];
+  }
+  try { return localStorage.getItem(STORE_KEY) || ''; } catch (e) { return ''; }
+}
+
+function placeName(y, families, today) {
+  if (y.at === '成員1家') { return families[0]; }
+  if (y.at === '成員2家') { return families[1]; }
+  if (y.at === '兩邊') { return '兩邊都有'; }
+  return y.date >= today ? '還沒排' : '沒有安排';
+}
+
+function render(data) {
+  const mine = data.family === '成員1家' ? data.families[0] : data.families[1];
+  let html = '<h1>家人行程</h1><p class="sub">' + esc(mine) + '　只能看，不能改</p>';
+
+  html += '<h2>接下來會到' + esc(mine) + '的日子</h2>';
+  if (data.upcoming.length === 0) {
+    html += '<p class="empty">目前還沒有安排。</p>';
+  } else {
+    html += '<div class="list">';
+    data.upcoming.forEach(function (ev) {
+      html += '<div class="card visit"><span class="when">' + esc(fmtVisit(ev, data.today)) + '</span>'
+        + '<span class="what">' + esc(ev.title) + '</span>'
+        + (ev.confirmed ? '<span class="tag ok">已確定</span>' : '<span class="tag wait">還在安排，日期可能會改</span>')
+        + '</div>';
+    });
+    html += '</div>';
+  }
+
+  html += '<h2>我們的約定</h2>';
+  html += data.agreement
+    ? '<div class="card agreement">' + esc(data.agreement) + '</div>'
+    : '<p class="empty">還沒有寫。</p>';
+
+  // 只列有說明、或哪一年有去哪一家的節日；新的年份在上面
+  const shown = data.holidays.filter(function (holiday) {
+    return holiday.note || holiday.years.some(function (y) { return y.at; });
+  });
+  html += '<h2>節日紀錄</h2>';
+  if (shown.length === 0) {
+    html += '<p class="empty">還沒有紀錄。</p>';
+  } else {
+    html += '<div class="list">';
+    shown.forEach(function (holiday) {
+      html += '<div class="card holiday"><b>' + esc(holiday.name) + '</b><div class="years">';
+      holiday.years.slice().reverse().forEach(function (y) {
+        html += '<div>' + y.year + ' 年　' + esc(placeName(y, data.families, data.today)) + '　<span>' + esc(fmtDay(y.date)) + '</span></div>';
+      });
+      html += '</div>' + (holiday.note ? '<div class="note">' + esc(holiday.note) + '</div>' : '') + '</div>';
+    });
+    html += '</div>';
+  }
+
+  html += '<button class="reload" onclick="load()">重新整理</button>'
+    + '<p class="foot">這一頁會跟著我們的行事曆自動更新。想改時間，直接跟我們說就好。</p>';
+  document.getElementById('app').innerHTML = html;
+}
+
+function showMessage(text) {
+  document.getElementById('app').innerHTML = '<p class="msg">' + esc(text) + '</p>';
+}
+
+async function load() {
+  const key = familyKey();
+  if (!key) {
+    showMessage('請用我們傳給您的連結打開這一頁。');
+    return;
+  }
+  try {
+    const res = await fetch(apiUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'familyView', familyKey: key }),
+    });
+    const data = JSON.parse(await res.text());
+    if (!data.ok) {
+      showMessage(data.code === 'FAMILY_KEY' ? '這個連結已經換掉了，請跟我們要新的連結。' : '暫時打不開：' + data.error);
+      return;
+    }
+    render(data);
+  } catch (e) {
+    showMessage('連不上，請稍後再試一次。');
+  }
+}
+
+load();
+</script>
+</body>
+</html>

@@ -110,7 +110,8 @@ const TASK_DONE_KEEP_DAYS = 30;
 const PAGE_URL = 'https://tjc-km.github.io/MyCalendar/';
 
 /** 「設定」分頁記在快取裡，省掉每次開試算表；在試算表改設定最多 5 分鐘後生效，執行 setup 立即生效 */
-const SETTINGS_CACHE_KEY = 'settings';
+// 設定的內容加了新項目就換版本號，舊版留在快取裡的就不會被讀到
+const SETTINGS_CACHE_KEY = 'settings.v2';
 const SETTINGS_CACHE_SECONDS = 300;
 
 const SETTING_ROWS = [
@@ -118,9 +119,21 @@ const SETTING_ROWS = [
   ['成員2', '老婆', '同上'],
   ['成員1的家', '老公家', '類別與統計上顯示的家名，例如張家。改名不影響舊資料'],
   ['成員2的家', '老婆家', '同上'],
-  ['家人約定', '', '家人行程的約定，純文字；網頁上「家人行程 → 節日」也可以改'],
+  ['家人約定', '', '給家人看的約定：兩家的長輩連結都看得到。網頁上「家人行程 → 節日」也可以改'],
+  ['我們的筆記', '', '只有你們兩個看得到，長輩連結看不到'],
   ['鑰匙', '', '執行 setup 時自動產生，沒有它網頁不能用。要換一組：清空這格再執行 setup，舊連結就失效，兩支手機都要點新連結'],
   ['秘密連結', '', '把這個網址傳給要用的人，手機點一次就會記住。執行 setup 會自動更新'],
+  ['成員1家的鑰匙', '', '成員1家長輩唯讀連結用的鑰匙，自動產生。清空再執行 setup（或網頁上按「換一個」）舊連結就失效'],
+  ['成員1家的連結', '', '傳給成員1家長輩的唯讀連結：只看得到約定、節日紀錄、要去他們家的行程'],
+  ['成員2家的鑰匙', '', '同上，成員2家'],
+  ['成員2家的連結', '', '傳給成員2家長輩的唯讀連結'],
+];
+
+/** 每一組 [鑰匙列, 連結列, 網址開頭]：鑰匙空白就產生，連結照鑰匙重寫 */
+const KEY_ROWS = [
+  ['鑰匙', '秘密連結', PAGE_URL + '#k='],
+  ['成員1家的鑰匙', '成員1家的連結', PAGE_URL + 'family.html#f='],
+  ['成員2家的鑰匙', '成員2家的連結', PAGE_URL + 'family.html#f='],
 ];
 
 function doGet() {
@@ -141,6 +154,9 @@ function doPost(e) {
 
 function handleRequest(req) {
   const settings = readSettings();
+  if (req.action === 'familyView') {
+    return familyView(settings, req);
+  }
   if (!settings.key) {
     fail('還沒有鑰匙：請在 GAS 編輯器執行一次 setup', 'NO_KEY');
   }
@@ -178,9 +194,19 @@ function handleRequest(req) {
       return { ok: true, holiday: holiday };
     }
     if (req.action === 'agreementSave') {
-      const agreement = saveAgreement(ss, req.text);
+      const agreement = saveAgreement(ss, req.which === 'private' ? '我們的筆記' : '家人約定', req.text);
       SpreadsheetApp.flush();
       return { ok: true, agreement: agreement };
+    }
+    if (req.action === 'familyLinkReset') {
+      const link = resetFamilyLink(ss, req.family);
+      SpreadsheetApp.flush();
+      return { ok: true, link: link };
+    }
+    if (req.action === 'holidayDatesFill') {
+      const filled = fillHolidayDates(ss, req.year, req.dates || {});
+      SpreadsheetApp.flush();
+      return { ok: true, filled: filled };
     }
     const table = readEvents(ss);
     let event;
@@ -253,9 +279,83 @@ function familyData(ss, settings) {
     }
   });
   return {
-    ok: true, families: settings.families, agreement: settings.agreement, today: todayString(),
-    holidays: listHolidays(ss), events: events,
+    ok: true, families: settings.families, agreement: settings.agreement, notes: settings.notes,
+    familyLinks: settings.familyLinks, today: todayString(), holidays: listHolidays(ss), events: events,
   };
+}
+
+/**
+ * 長輩的唯讀連結：用那一家的鑰匙，只回傳給家人看的約定、節日紀錄（兩家都看得到）、
+ * 要去這一家的行程（待確認的也回，標還沒確認）。統計、我們的時間、一般活動、留言與備註都不回
+ */
+function familyView(settings, req) {
+  const key = String(req.familyKey || '').trim();
+  const index = key ? settings.familyKeys.indexOf(key) : -1;
+  if (index < 0) {
+    fail('這個連結已經換掉或不對了，請跟家人要新的連結', 'FAMILY_KEY');
+  }
+  const mine = index === 0 ? FAMILY1 : FAMILY2;
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const today = todayString();
+  const visits = [];
+  readEvents(ss).items.forEach(function (item) {
+    const ev = item.data;
+    if (ev.startDate && ev.status !== STATUS.CANCELLED && (ev.category === FAMILY1 || ev.category === FAMILY2)) {
+      visits.push(ev);
+    }
+  });
+  const upcoming = visits.filter(function (ev) { return ev.category === mine && ev.endDate >= today; })
+    .sort(function (a, b) { return a.startDate < b.startDate ? -1 : 1; })
+    .map(function (ev) {
+      return {
+        title: ev.title, startDate: ev.startDate, endDate: ev.endDate, startTime: ev.startTime,
+        endTime: ev.endTime, period: ev.period, confirmed: ev.status === STATUS.CONFIRMED,
+      };
+    });
+  const thisYear = Number(today.slice(0, 4));
+  const holidays = listHolidays(ss).map(function (holiday) {
+    const years = [];
+    for (let year = thisYear - 2; year <= thisYear + 1; year++) {
+      const date = holidayDateOf(holiday, year);
+      if (date) {
+        years.push({ year: year, date: date, at: familyOn(visits, date) });
+      }
+    }
+    return { name: holiday.name, note: holiday.note, years: years };
+  }).filter(function (holiday) { return holiday.years.length > 0; });
+  return {
+    ok: true, today: today, family: mine, families: settings.families,
+    agreement: settings.agreement, upcoming: upcoming, holidays: holidays,
+  };
+}
+
+function holidayDateOf(holiday, year) {
+  if (holiday.dates[year]) {
+    return holiday.dates[year];
+  }
+  return holiday.fixedDate ? year + '-' + holiday.fixedDate : '';
+}
+
+/** 那一天在哪一家：成員1家、成員2家、兩邊，都沒有回傳空字串 */
+function familyOn(visits, day) {
+  let one = false;
+  let two = false;
+  visits.forEach(function (ev) {
+    if (ev.startDate <= day && ev.endDate >= day) {
+      if (ev.category === FAMILY1) {
+        one = true;
+      } else {
+        two = true;
+      }
+    }
+  });
+  if (one && two) {
+    return '兩邊';
+  }
+  if (one) {
+    return FAMILY1;
+  }
+  return two ? FAMILY2 : '';
 }
 
 /**
@@ -583,7 +683,12 @@ function readSettings() {
     fail('「設定」分頁的成員1、成員2 要填兩個不同的名字，也不能叫「' + BOTH + '」');
   }
   const families = [map['成員1的家'] || members[0] + '家', map['成員2的家'] || members[1] + '家'];
-  const settings = { members: members, families: families, agreement: map['家人約定'] || '', key: map['鑰匙'] || '' };
+  const settings = {
+    members: members, families: families, key: map['鑰匙'] || '',
+    agreement: map['家人約定'] || '', notes: map['我們的筆記'] || '',
+    familyKeys: [map['成員1家的鑰匙'] || '', map['成員2家的鑰匙'] || ''],
+    familyLinks: [map['成員1家的連結'] || '', map['成員2家的連結'] || ''],
+  };
   cache.put(SETTINGS_CACHE_KEY, JSON.stringify(settings), SETTINGS_CACHE_SECONDS);
   return settings;
 }
@@ -705,22 +810,73 @@ function saveHolidayNote(ss, name, note) {
 /**
  * 改「設定」分頁的家人約定，並清掉快取讓兩個人馬上看到
  */
-function saveAgreement(ss, text) {
+function saveAgreement(ss, rowName, text) {
+  const agreement = cleanText(text, 3000);
+  writeSetting(ss, rowName, agreement);
+  return agreement;
+}
+
+/**
+ * 寫「設定」分頁某一列的值，並清掉快取讓兩個人（和長輩連結）馬上看到
+ */
+function writeSetting(ss, rowName, value) {
   const sheet = ss.getSheetByName(SETTING_SHEET);
   const values = sheet.getDataRange().getDisplayValues();
   let row = 0;
   values.forEach(function (line, index) {
-    if (String(line[0]).trim() === '家人約定') {
+    if (String(line[0]).trim() === rowName) {
       row = index + 1;
     }
   });
   if (!row) {
-    fail('「設定」分頁沒有「家人約定」這一列，請重新整理', 'STALE');
+    fail('「設定」分頁沒有「' + rowName + '」這一列，請重新整理', 'STALE');
   }
-  const agreement = cleanText(text, 3000);
-  sheet.getRange(row, 2, 1, 1).setValues([[agreement]]);
+  sheet.getRange(row, 2, 1, 1).setValues([[value]]);
   CacheService.getScriptCache().remove(SETTINGS_CACHE_KEY);
-  return agreement;
+}
+
+/**
+ * 換掉某一家長輩連結的鑰匙，舊連結馬上失效；回傳新的連結
+ */
+function resetFamilyLink(ss, family) {
+  if (family !== FAMILY1 && family !== FAMILY2) {
+    fail('要選哪一家的連結');
+  }
+  const prefix = family === FAMILY1 ? '成員1家' : '成員2家';
+  const key = Utilities.getUuid().replace(/-/g, '');
+  const link = PAGE_URL + 'family.html#f=' + key;
+  writeSetting(ss, prefix + '的鑰匙', key);
+  writeSetting(ss, prefix + '的連結', link);
+  return link;
+}
+
+/**
+ * 把某一年的節日日期補進「節日」分頁（例如從政府行事曆算出來的）：那一年沒有欄位就加一欄；
+ * 只補空白的格子，已經填的不覆蓋。回傳補了哪幾個節日
+ */
+function fillHolidayDates(ss, year, dates) {
+  const yearText = String(year);
+  if (!/^\d{4}$/.test(yearText)) {
+    fail('年份不對');
+  }
+  let table = readTable(ss, HOLIDAY_SHEET, HOLIDAY_COLUMNS);
+  let column = table.header.indexOf(yearText);
+  if (column < 0) {
+    column = table.header.length;
+    table.sheet.getRange(1, column + 1, table.sheet.getMaxRows(), 1).setNumberFormat('@');
+    table.sheet.getRange(1, column + 1, 1, 1).setValues([[yearText]]);
+    table = readTable(ss, HOLIDAY_SHEET, HOLIDAY_COLUMNS);
+  }
+  const filled = [];
+  table.items.forEach(function (item) {
+    const date = normalizeDate(dates[item.data.name]);
+    const current = String(item.raw[column] === undefined ? '' : item.raw[column]).trim();
+    if (date && date.slice(0, 4) === yearText && !current && !item.data.fixedDate) {
+      table.sheet.getRange(item.row, column + 1, 1, 1).setValues([[date]]);
+      filled.push(item.data.name);
+    }
+  });
+  return filled;
 }
 
 /**
@@ -1056,25 +1212,27 @@ function setupSettingSheet(ss) {
     sheet.appendRow(added);
   });
 
-  // 鑰匙是空的才產生新的；秘密連結每次都照目前的鑰匙重寫
+  // 鑰匙是空的才產生新的；連結每次都照目前的鑰匙重寫
   const values = sheet.getDataRange().getDisplayValues();
-  let keyRow = 0;
-  let linkRow = 0;
-  values.forEach(function (row, index) {
-    const name = String(row[0]).trim();
-    if (name === '鑰匙') {
-      keyRow = index + 1;
+  KEY_ROWS.forEach(function (pair) {
+    let keyRow = 0;
+    let linkRow = 0;
+    values.forEach(function (row, index) {
+      const name = String(row[0]).trim();
+      if (name === pair[0]) {
+        keyRow = index + 1;
+      }
+      if (name === pair[1]) {
+        linkRow = index + 1;
+      }
+    });
+    let key = String(values[keyRow - 1][1]).trim();
+    if (!key) {
+      key = Utilities.getUuid().replace(/-/g, '');
+      sheet.getRange(keyRow, 2, 1, 1).setValues([[key]]);
     }
-    if (name === '秘密連結') {
-      linkRow = index + 1;
-    }
+    sheet.getRange(linkRow, 2, 1, 1).setValues([[pair[2] + key]]);
   });
-  let key = String(values[keyRow - 1][1]).trim();
-  if (!key) {
-    key = Utilities.getUuid().replace(/-/g, '');
-    sheet.getRange(keyRow, 2, 1, 1).setValues([[key]]);
-  }
-  sheet.getRange(linkRow, 2, 1, 1).setValues([[PAGE_URL + '#k=' + key]]);
   sheet.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#eef2ff');
   sheet.setFrozenRows(1);
   sheet.setColumnWidth(1, 100);

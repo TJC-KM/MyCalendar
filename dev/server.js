@@ -68,6 +68,11 @@ http.createServer((req, res) => {
     });
     return;
   }
+  if (req.url.startsWith('/family.html')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(fs.readFileSync(path.join(__dirname, '..', 'family.html')));
+    return;
+  }
   if (req.url === '/' || req.url.startsWith('/?') || req.url.startsWith('/index.html')) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(fs.readFileSync(path.join(__dirname, '..', 'index.html')));
@@ -77,4 +82,6 @@ http.createServer((req, res) => {
   res.end('not found');
 }).listen(PORT, () => {
   console.log('http://localhost:' + PORT + '/?api=/exec#k=' + key);
+  const setting = gas.spreadsheet.getSheetByName('設定').cells;
+  console.log('長輩（成員1家）: http://localhost:' + PORT + '/family.html?api=/exec#f=' + setting.find((r) => r[0] === '成員1家的鑰匙')[1]);
 });

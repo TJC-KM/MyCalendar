@@ -42,7 +42,7 @@ test('setup 把舊的工作表1 改成活動、表頭換新', () => {
   assert.ok(sheet.cells[0].includes('類別'));
   assert.ok(!sheet.cells[0].includes('confirmed'));
   const setting = gas.spreadsheet.getSheetByName('設定');
-  assert.deepStrictEqual(setting.cells.map((r) => r[0]), ['項目', '成員1', '成員2', '成員1的家', '成員2的家', '家人約定', '鑰匙', '秘密連結']);
+  assert.deepStrictEqual(setting.cells.map((r) => r[0]), ['項目', '成員1', '成員2', '成員1的家', '成員2的家', '家人約定', '我們的筆記', '鑰匙', '秘密連結', '成員1家的鑰匙', '成員1家的連結', '成員2家的鑰匙', '成員2家的連結']);
   assert.deepStrictEqual(gas.spreadsheet.getSheetByName('待辦').cells[0].slice(0, 3), ['ID', '內容', '負責']);
   const holidays = gas.spreadsheet.getSheetByName('節日').cells;
   assert.deepStrictEqual(holidays[0], ['節日', '固定日期', '說明', '2027', '2028']);
@@ -159,7 +159,7 @@ test('setup 重複執行：不重複加設定列、不換鑰匙、不清資料',
   gas.spreadsheet.getSheetByName('設定').cells[1][1] = '阿明';
   call(gas, '阿明', 'save', { event: base });
   gas.context.setup();
-  assert.strictEqual(gas.spreadsheet.getSheetByName('設定').getLastRow(), 8);
+  assert.strictEqual(gas.spreadsheet.getSheetByName('設定').getLastRow(), 13);
   assert.strictEqual(settingValue(gas, '成員1'), '阿明');
   assert.strictEqual(settingValue(gas, '鑰匙'), gas.key);
   assert.strictEqual(gas.spreadsheet.getSheetByName('活動').getLastRow(), 2);
@@ -454,6 +454,115 @@ test('已經拿掉的動作（依規則批次新增、改規則）會回不認�
   const gas = freshGas();
   assert.strictEqual(call(gas, A, 'saveMany', { events: [] }).ok, false);
   assert.strictEqual(call(gas, A, 'holidaySave', { holiday: { name: '中秋', rule: '輪流' } }).ok, false);
+});
+
+function familyKey(gas, n) { return settingValue(gas, '成員' + n + '家的鑰匙'); }
+function view(gas, key) { return gas.post({ action: 'familyView', familyKey: key }); }
+
+test('長輩連結：setup 產生兩家各自的鑰匙與連結，跟夫妻的鑰匙都不一樣', () => {
+  const gas = freshGas();
+  const k1 = familyKey(gas, 1);
+  const k2 = familyKey(gas, 2);
+  assert.match(k1, /^[0-9a-f]{32}$/);
+  assert.match(k2, /^[0-9a-f]{32}$/);
+  assert.notStrictEqual(k1, k2);
+  assert.notStrictEqual(k1, gas.key);
+  assert.strictEqual(settingValue(gas, '成員1家的連結'), 'https://tjc-km.github.io/MyCalendar/family.html#f=' + k1);
+  const links = call(gas, A, 'family').familyLinks;
+  assert.deepStrictEqual(links, [settingValue(gas, '成員1家的連結'), settingValue(gas, '成員2家的連結')]);
+});
+
+test('長輩連結：錯的鑰匙、夫妻的鑰匙都打不開；長輩鑰匙也不能做別的事', () => {
+  const gas = freshGas();
+  assert.strictEqual(view(gas, 'wrong').code, 'FAMILY_KEY');
+  assert.strictEqual(view(gas, '').code, 'FAMILY_KEY');
+  assert.strictEqual(view(gas, gas.key).code, 'FAMILY_KEY');
+  const k1 = familyKey(gas, 1);
+  assert.strictEqual(gas.post({ action: 'list', key: k1, who: A, from: '2030-01-01', to: '2030-01-31' }).code, 'KEY');
+  assert.strictEqual(gas.post({ action: 'hello', key: k1 }).code, 'KEY');
+});
+
+test('長輩連結：只看到給家人的約定、要去這家的行程（待確認也有），看不到筆記、我們的時間、另一家、一般、取消、過去的', () => {
+  const gas = freshGas();
+  call(gas, A, 'agreementSave', { text: '春節一年花蓮一年台中' });
+  call(gas, A, 'agreementSave', { which: 'private', text: '台中一個月最多一次' });
+  const mk = (title, date, category) => call(gas, A, 'save', { event: Object.assign({}, base, { title, startDate: date, endDate: date, category, note: '私人備註' }) }).event;
+  const ok = mk('回去吃飯', '2030-02-01', '成員1家');
+  call(gas, B, 'respond', { id: ok.id, status: '已確認', baseUpdatedAt: ok.updatedAt });
+  mk('還在喬', '2030-03-01', '成員1家');
+  mk('去另一家', '2030-02-10', '成員2家');
+  mk('兩人旅行', '2030-02-20', '保留');
+  mk('看電影', '2030-02-21', '');
+  mk('很久以前', '2020-01-01', '成員1家');
+  const gone = mk('取消的', '2030-04-01', '成員1家');
+  call(gas, A, 'cancel', { id: gone.id, baseUpdatedAt: gone.updatedAt });
+  const res = view(gas, familyKey(gas, 1));
+  assert.ok(res.ok, res.error);
+  assert.strictEqual(res.family, '成員1家');
+  assert.strictEqual(res.agreement, '春節一年花蓮一年台中');
+  assert.strictEqual(res.notes, undefined);
+  assert.deepStrictEqual(res.upcoming.map((e) => [e.title, e.confirmed]), [['回去吃飯', true], ['還在喬', false]]);
+  const text = JSON.stringify(res);
+  ['台中一個月最多一次', '私人備註', '去另一家', '兩人旅行', '看電影', '取消的', '很久以前', '留言', 'log', 'proposedBy'].forEach((secret) => {
+    assert.ok(!text.includes(secret), '長輩看得到不該看的：' + secret);
+  });
+  const res2 = view(gas, familyKey(gas, 2));
+  assert.deepStrictEqual(res2.upcoming.map((e) => e.title), ['去另一家']);
+});
+
+test('長輩連結：節日紀錄兩家都看得到，含節日說明', () => {
+  const gas = freshGas();
+  call(gas, A, 'save', { event: Object.assign({}, base, { title: '除夕', startDate: '2027-02-05', endDate: '2027-02-05', category: '成員1家' }) });
+  call(gas, A, 'save', { event: Object.assign({}, base, { title: '花蓮', startDate: '2027-02-06', endDate: '2027-02-09', category: '成員2家' }) });
+  call(gas, A, 'holidayNote', { name: '除夕', note: '每年換一家' });
+  gas.context.todayString = () => '2027-03-01';
+  const res = view(gas, familyKey(gas, 2));
+  const eve = res.holidays.find((h) => h.name === '除夕');
+  assert.strictEqual(eve.note, '每年換一家');
+  assert.deepStrictEqual(eve.years.find((y) => y.year === 2027), { year: 2027, date: '2027-02-05', at: '成員1家' });
+  assert.strictEqual(res.holidays.find((h) => h.name === '初一').years.find((y) => y.year === 2027).at, '成員2家');
+  assert.strictEqual(res.holidays.find((h) => h.name === '元旦').years.find((y) => y.year === 2027).at, '');
+});
+
+test('換長輩連結：舊的馬上不能用，新的可以；只換那一家', () => {
+  const gas = freshGas();
+  const old1 = familyKey(gas, 1);
+  const old2 = familyKey(gas, 2);
+  const res = call(gas, A, 'familyLinkReset', { family: '成員1家' });
+  assert.ok(res.ok, res.error);
+  const new1 = familyKey(gas, 1);
+  assert.notStrictEqual(new1, old1);
+  assert.strictEqual(res.link, 'https://tjc-km.github.io/MyCalendar/family.html#f=' + new1);
+  assert.strictEqual(view(gas, old1).code, 'FAMILY_KEY');
+  assert.ok(view(gas, new1).ok);
+  assert.ok(view(gas, old2).ok);
+  assert.strictEqual(call(gas, A, 'familyLinkReset', { family: '隔壁家' }).ok, false);
+});
+
+test('約定分兩份：給家人看的、只有我們看的筆記，夫妻都讀得到', () => {
+  const gas = freshGas();
+  call(gas, A, 'agreementSave', { text: '公開的' });
+  call(gas, B, 'agreementSave', { which: 'private', text: '私人的' });
+  const res = call(gas, A, 'family');
+  assert.strictEqual(res.agreement, '公開的');
+  assert.strictEqual(res.notes, '私人的');
+  assert.strictEqual(settingValue(gas, '我們的筆記'), '私人的');
+});
+
+test('補節日日期：沒有那一年的欄位就加；只補空白、沒固定日期的；不覆蓋已經填的', () => {
+  const gas = freshGas();
+  const sheet = gas.spreadsheet.getSheetByName('節日');
+  const res = call(gas, A, 'holidayDatesFill', { year: 2029, dates: { '除夕': '2029-02-12', '元旦': '2029-01-01', '中秋': '2029-09-22', '沒這個': '2029-01-02' } });
+  assert.ok(res.ok, res.error);
+  assert.deepStrictEqual(res.filled.sort(), ['中秋', '除夕']);
+  const col = sheet.cells[0].indexOf('2029');
+  assert.ok(col > 0);
+  assert.strictEqual(sheet.cells.find((r) => r[0] === '除夕')[col], '2029-02-12');
+  assert.strictEqual(call(gas, A, 'family').holidays.find((h) => h.name === '中秋').dates['2029'], '2029-09-22');
+  const again = call(gas, A, 'holidayDatesFill', { year: 2029, dates: { '除夕': '2029-02-13' } });
+  assert.deepStrictEqual(again.filled, []);
+  assert.strictEqual(sheet.cells.find((r) => r[0] === '除夕')[col], '2029-02-12');
+  assert.strictEqual(call(gas, A, 'holidayDatesFill', { year: 'abc', dates: {} }).ok, false);
 });
 
 console.log('\n全部通過：' + passed + ' 項');
