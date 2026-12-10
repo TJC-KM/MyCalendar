@@ -347,6 +347,11 @@ textarea { resize: vertical; }
 .cat-f1 { --c: var(--m1); }
 .cat-f2 { --c: var(--m2); }
 .cat-keep { --c: var(--ok); }
+.fam-events + .fam-events { margin-top: 12px; }
+.fam-events-title { font-size: 15px; font-weight: 700; color: var(--c); margin-bottom: 2px; }
+.fam-event { padding: 6px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.fam-when { font-size: 13px; color: var(--muted); }
+.fam-event small { color: var(--muted); margin-left: 6px; }
 .holiday-list { display: flex; flex-direction: column; gap: 6px; }
 .holiday-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .holiday-head { display: flex; align-items: center; gap: 10px; }
@@ -1818,7 +1823,31 @@ function renderFamilyStats(year) {
   });
   html += '</div>';
   html += '<p class="hint">怎麼算：選了類別、沒取消的活動。一筆活動算一次，多天的也只算一次；天數是每天各算一天，同一天同一家只算一次。兩家遠近不同時（例如一頓飯和一趟三天的旅程），要看次數還是天數由你們自己決定。「還沒確認」是對方還沒按確認的。</p>';
-  return html;
+  return html + renderFamilyEvents(year);
+}
+
+/* 這一年每一類算進去的活動，逐筆列（依日期）；沒確認的寫目前的狀態 */
+function renderFamilyEvents(year) {
+  const from = year + '-01-01';
+  const to = year + '-12-31';
+  let html = '';
+  [FAMILY1, FAMILY2, KEEP].forEach(function (c) {
+    const list = state.family.events.filter(function (ev) {
+      return ev.category === c && ev.startDate <= to && ev.endDate >= from;
+    }).sort(function (a, b) { return a.startDate < b.startDate ? -1 : 1; });
+    if (list.length === 0) { return; }
+    let colorClass = 'cat-f2';
+    if (c === FAMILY1) { colorClass = 'cat-f1'; }
+    if (c === KEEP) { colorClass = 'cat-keep'; }
+    html += '<div class="fam-events ' + colorClass + '"><div class="fam-events-title">'
+      + categoryIcon(c) + ' ' + esc(categoryLabel(c)) + '</div>';
+    list.forEach(function (ev) {
+      html += '<div class="fam-event"><div class="fam-when">' + esc(fmtWhen(ev)) + '</div>'
+        + esc(ev.title) + (ev.status === STATUS.CONFIRMED ? '' : '<small>' + esc(ev.status) + '</small>') + '</div>';
+    });
+    html += '</div>';
+  });
+  return html ? '<div class="section-title">算進去的每一筆</div>' + html : '';
 }
 
 function visitText(day) {

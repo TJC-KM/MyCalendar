@@ -81,6 +81,9 @@ h2 { font-size: 21px; margin: 28px 0 10px; }
 .year-card .what { min-width: 0; }
 .year-card .what b { margin-right: 8px; }
 .year-card .date { color: var(--muted); white-space: nowrap; }
+.past-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.past-row .when { color: var(--muted); font-size: 17px; }
+.past-row .what { word-break: break-word; }
 .rules { background: var(--accent-bg); }
 .rules h3 { font-size: 19px; margin: 0 0 2px; }
 .rules .rule + .rule { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -306,6 +309,26 @@ function renderHolidays(data) {
   return html + '</div>';
 }
 
+/* 之前的行程：一年一張卡，新的在上面；後端舊版沒給、或一筆都沒有就不顯示這一段 */
+function renderPast(data) {
+  if (!data.past || data.past.length === 0) { return ''; }
+  let html = '<h2>之前的行程</h2><div class="list">';
+  let year = '';
+  data.past.forEach(function (ev) {
+    if (ev.startDate.slice(0, 4) !== year) {
+      html += (year ? '</div>' : '') + '<div class="card year-card"><div class="title">'
+        + yearTitle(Number(ev.startDate.slice(0, 4)), data.today) + '</div>';
+      year = ev.startDate.slice(0, 4);
+    }
+    let when = fmtShort(ev.startDate);
+    if (ev.endDate && ev.endDate !== ev.startDate) { when += ' ～ ' + fmtShort(ev.endDate); }
+    const time = fmtTime(ev);
+    html += '<div class="past-row"><div class="when">' + esc(time ? when + ' ' + time : when) + '</div>'
+      + '<div class="what">' + esc(ev.title) + '</div></div>';
+  });
+  return html + '</div></div>';
+}
+
 function render(data) {
   lastData = data;
   const mine = data.family === '成員1家' ? data.families[0] : data.families[1];
@@ -331,6 +354,7 @@ function render(data) {
     : '<p class="empty">還沒有寫。</p>';
 
   html += '<h2>節日紀錄</h2>' + renderHolidays(data);
+  html += renderPast(data);
 
   html += '<button class="reload" onclick="load()">重新整理</button>'
     + '<p class="foot">這一頁會跟著我們的行事曆自動更新。想改時間，直接跟我們說就好。</p>';

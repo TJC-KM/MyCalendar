@@ -482,7 +482,7 @@ test('長輩連結：錯的鑰匙、夫妻的鑰匙都打不開；長輩鑰匙�
   assert.strictEqual(gas.post({ action: 'hello', key: k1 }).code, 'KEY');
 });
 
-test('長輩連結：只看到給家人的約定、要去這家的行程（待確認也有），看不到筆記、我們的時間、另一家、一般、取消、過去的', () => {
+test('長輩連結：只看到給家人的約定、這家接下來（待確認也有）和過去的行程，看不到筆記、我們的時間、另一家、一般、取消的', () => {
   const gas = freshGas();
   call(gas, A, 'agreementSave', { text: '春節一年花蓮一年台中' });
   call(gas, A, 'agreementSave', { which: 'private', text: '台中一個月最多一次' });
@@ -502,12 +502,28 @@ test('長輩連結：只看到給家人的約定、要去這家的行程（待�
   assert.strictEqual(res.agreement, '春節一年花蓮一年台中');
   assert.strictEqual(res.notes, undefined);
   assert.deepStrictEqual(res.upcoming.map((e) => [e.title, e.confirmed]), [['回去吃飯', true], ['還在喬', false]]);
+  assert.deepStrictEqual(res.past.map((e) => e.title), ['很久以前']);
   const text = JSON.stringify(res);
-  ['台中一個月最多一次', '私人備註', '去另一家', '兩人旅行', '看電影', '取消的', '很久以前', '留言', 'log', 'proposedBy'].forEach((secret) => {
+  ['台中一個月最多一次', '私人備註', '去另一家', '兩人旅行', '看電影', '取消的', '留言', 'log', 'proposedBy'].forEach((secret) => {
     assert.ok(!text.includes(secret), '長輩看得到不該看的：' + secret);
   });
   const res2 = view(gas, familyKey(gas, 2));
   assert.deepStrictEqual(res2.upcoming.map((e) => e.title), ['去另一家']);
+  assert.deepStrictEqual(res2.past, []);
+});
+
+test('長輩連結：過去的行程全部都列、新的在前面，今天還沒結束的算接下來', () => {
+  const gas = freshGas();
+  gas.context.todayString = () => '2026-12-10';
+  const mk = (title, start, end) => call(gas, A, 'save', { event: Object.assign({}, base, { title, startDate: start, endDate: end, category: '成員1家' }) }).event;
+  mk('兩年前', '2024-03-01', '2024-03-01');
+  mk('上禮拜', '2026-12-04', '2026-12-04');
+  mk('跨到今天', '2026-12-09', '2026-12-10');
+  mk('上個月', '2026-11-20', '2026-11-21');
+  const res = view(gas, familyKey(gas, 1));
+  assert.deepStrictEqual(res.past.map((e) => e.title), ['上禮拜', '上個月', '兩年前']);
+  assert.deepStrictEqual(res.upcoming.map((e) => e.title), ['跨到今天']);
+  assert.deepStrictEqual(Object.keys(res.past[0]).sort(), ['confirmed', 'endDate', 'endTime', 'period', 'startDate', 'startTime', 'title']);
 });
 
 test('長輩連結：節日紀錄兩家都看得到，含節日說明', () => {

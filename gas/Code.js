@@ -304,7 +304,7 @@ function familyData(ss, settings) {
 
 /**
  * 長輩的唯讀連結：用那一家的鑰匙，只回傳給家人看的約定、節日紀錄（兩家都看得到）、
- * 要去這一家的行程（待確認的也回，標還沒確認）、碰到節日的行程（兩家都有，只有日期和哪一家）。
+ * 這一家接下來的行程（待確認的也回，標還沒確認）與過去全部的行程、碰到節日的行程（兩家都有，只有日期和哪一家）。
  * 統計、我們的時間、一般活動、留言與備註都不回
  */
 function familyView(settings, req) {
@@ -325,12 +325,11 @@ function familyView(settings, req) {
   });
   const upcoming = visits.filter(function (ev) { return ev.category === mine && ev.endDate >= today; })
     .sort(function (a, b) { return a.startDate < b.startDate ? -1 : 1; })
-    .map(function (ev) {
-      return {
-        title: ev.title, startDate: ev.startDate, endDate: ev.endDate, startTime: ev.startTime,
-        endTime: ev.endTime, period: ev.period, confirmed: ev.status === STATUS.CONFIRMED,
-      };
-    });
+    .map(familyVisit);
+  // 這一家過去的行程全部都給，新的在前面
+  const past = visits.filter(function (ev) { return ev.category === mine && ev.endDate < today; })
+    .sort(function (a, b) { return a.startDate > b.startDate ? -1 : 1; })
+    .map(familyVisit);
   const thisYear = Number(today.slice(0, 4));
   const holidayDays = [];
   const holidays = listHolidays(ss).map(function (holiday) {
@@ -352,7 +351,15 @@ function familyView(settings, req) {
   });
   return {
     ok: true, today: today, family: mine, families: settings.families,
-    agreement: settings.agreement, upcoming: upcoming, holidays: holidays, trips: trips,
+    agreement: settings.agreement, upcoming: upcoming, past: past, holidays: holidays, trips: trips,
+  };
+}
+
+/** 長輩頁看得到的行程欄位：沒有備註、留言、提出人 */
+function familyVisit(ev) {
+  return {
+    title: ev.title, startDate: ev.startDate, endDate: ev.endDate, startTime: ev.startTime,
+    endTime: ev.endTime, period: ev.period, confirmed: ev.status === STATUS.CONFIRMED,
   };
 }
 
