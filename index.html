@@ -465,6 +465,7 @@ const state = {
   familyTab: 'stats',
   familyYear: 0,
   wideMode: 'week3',
+  modeByMe: {},
   anchor: '',
   today: '',
   byId: {},
@@ -556,6 +557,7 @@ function loadStore() {
     state.members = saved.members || [];
     state.families = saved.families || state.families;
     state.wideMode = saved.wideMode || 'week3';
+    state.modeByMe = saved.modeByMe || {};
     state.byId = saved.byId || {};
     state.todo = saved.todo || [];
     state.waiting = saved.waiting || [];
@@ -572,7 +574,7 @@ function saveStore() {
       if (id.indexOf('tmp-') !== 0) { byId[id] = state.byId[id]; }
     });
     localStorage.setItem(STORE_KEY, JSON.stringify({
-      key: state.key, me: state.me, members: state.members, families: state.families, wideMode: state.wideMode,
+      key: state.key, me: state.me, members: state.members, families: state.families, wideMode: state.wideMode, modeByMe: state.modeByMe,
       byId: byId, todo: state.todo, waiting: state.waiting,
       tasks: state.tasks.filter(function (t) { return t.id.indexOf('tmp-') !== 0; }),
     }));
@@ -680,7 +682,14 @@ function statusText(ev) {
 }
 
 /* 目前模式與日期範圍 */
-function currentMode() { return WIDE.matches ? state.wideMode : 'list'; }
+function currentMode() { return WIDE.matches ? preferredMode() : 'list'; }
+
+/* 平板、電腦的畫面每個人各自記；還沒選過時，成員2（老婆）預設列表，其他人照這台以前的設定 */
+function preferredMode() {
+  if (state.modeByMe[state.me]) { return state.modeByMe[state.me]; }
+  if (state.me && state.me === state.members[1]) { return 'list'; }
+  return state.wideMode;
+}
 function currentRange() {
   const mode = currentMode();
   if (mode === 'month') {
@@ -2082,7 +2091,7 @@ document.addEventListener('click', function (e) {
   const id = target.dataset.id;
 
   if (target.dataset.mode) {
-    state.wideMode = target.dataset.mode;
+    state.modeByMe[state.me] = target.dataset.mode;
     if (state.today) { state.anchor = state.today; }
     state.scrollToToday = true;
     saveStore();
