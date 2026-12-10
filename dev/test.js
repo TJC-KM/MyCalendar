@@ -565,4 +565,15 @@ test('補節日日期：沒有那一年的欄位就加；只補空白、沒固�
   assert.strictEqual(call(gas, A, 'holidayDatesFill', { year: 'abc', dates: {} }).ok, false);
 });
 
+test('行事曆的節日：list 回傳期間內的節日（固定日期與每年的日期都算，跨年也可以）', () => {
+  const gas = freshGas();
+  const res = call(gas, A, 'list', { from: '2027-12-20', to: '2028-01-31' });
+  assert.ok(res.ok, res.error);
+  const got = res.holidays.map((h) => h.date + ' ' + h.name).sort();
+  assert.deepStrictEqual(got, ['2027-12-25 行憲紀念日', '2028-01-01 元旦', '2028-01-24 小年夜', '2028-01-25 除夕', '2028-01-26 初一', '2028-01-27 初二', '2028-01-28 初三']);
+  const feb = call(gas, A, 'list', { from: '2027-02-01', to: '2027-02-28' }).holidays.map((h) => h.name);
+  assert.deepStrictEqual(feb.sort(), ['初一', '初三', '初二', '和平紀念日', '小年夜', '除夕'].sort());
+  assert.ok(!JSON.stringify(res.holidays).includes('note'));
+});
+
 console.log('\n全部通過：' + passed + ' 項');

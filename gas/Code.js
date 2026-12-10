@@ -263,8 +263,26 @@ function listEvents(ss, settings, who, req) {
   });
   return {
     ok: true, members: settings.members, families: settings.families, today: today,
-    events: events, todo: todo, waiting: waiting, tasks: listTasks(ss),
+    events: events, todo: todo, waiting: waiting, tasks: listTasks(ss), holidays: holidaysInRange(ss, from, to),
   };
+}
+
+/**
+ * 行事曆上要標的節日：「節日」分頁在這段期間裡的日期，回傳 [{date, name}]
+ */
+function holidaysInRange(ss, from, to) {
+  const result = [];
+  const firstYear = Number(from.slice(0, 4));
+  const lastYear = Number(to.slice(0, 4));
+  listHolidays(ss).forEach(function (holiday) {
+    for (let year = firstYear; year <= lastYear; year++) {
+      const date = holidayDateOf(holiday, year);
+      if (date && date >= from && date <= to) {
+        result.push({ date: date, name: holiday.name });
+      }
+    }
+  });
+  return result;
 }
 
 /**

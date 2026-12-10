@@ -145,7 +145,12 @@ main { max-width: 1200px; margin: 0 auto; padding: 12px 16px 120px; }
 }
 .agenda-date .dn { font-size: 24px; font-weight: 700; line-height: 1.15; padding: 0 6px; border-radius: 10px; }
 .agenda-date .dw { font-size: 13px; color: var(--muted); }
-.agenda-day.sun .dw, .agenda-day.sat .dw { color: var(--sun); }
+.agenda-day.sun .dw, .agenda-day.sat .dw, .agenda-day.off .dw { color: var(--sun); }
+.agenda-day.only-hol { margin-bottom: 8px; }
+.agenda-day.only-hol .dn { font-size: 18px; }
+.agenda-hol { font-size: 14px; font-weight: 700; color: var(--accent); padding-top: 4px; }
+.agenda-day.only-hol .agenda-hol { padding-top: 10px; }
+.agenda-hol.red { color: var(--sun); }
 .agenda-day.today .dn { background: var(--accent); color: #fff; }
 .agenda-day.today .dw { color: var(--accent); font-weight: 700; }
 .agenda-events { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -200,7 +205,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 12px 16px 120px; }
 .cell.other { background: var(--past); }
 .cell.other .num { opacity: .45; }
 .num { font-size: 14px; padding: 0 2px 2px; display: flex; align-items: center; gap: 4px; }
-.cell.sun .num, .cell.sat .num { color: var(--sun); }
+.cell.sun .num, .cell.sat .num, .cell.off .num { color: var(--sun); }
+.num { min-width: 0; }
+.num .hol { font-style: normal; font-size: 12px; font-weight: 700; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.num .hol.red { color: var(--sun); }
 .cell.today .num span:first-child {
   background: var(--accent); color: #fff; border-radius: 999px; padding: 0 8px; font-weight: 700;
 }
@@ -462,6 +470,7 @@ const state = {
   me: '',
   members: [],
   families: ['老公家', '老婆家'],
+  holidayDays: {},
   family: null,
   familyTab: 'stats',
   familyYear: 0,
@@ -563,6 +572,7 @@ function loadStore() {
     state.todo = saved.todo || [];
     state.waiting = saved.waiting || [];
     state.tasks = saved.tasks || [];
+    state.holidayDays = saved.holidayDays || {};
   } catch (e) {
     // 私密瀏覽或被擋時就不記
   }
@@ -578,6 +588,7 @@ function saveStore() {
       key: state.key, me: state.me, members: state.members, families: state.families, wideMode: state.wideMode, modeByMe: state.modeByMe,
       byId: byId, todo: state.todo, waiting: state.waiting,
       tasks: state.tasks.filter(function (t) { return t.id.indexOf('tmp-') !== 0; }),
+      holidayDays: state.holidayDays,
     }));
   } catch (e) {
     // 存不了就算了，下次重新輸入
@@ -835,13 +846,18 @@ function listByDay(range) {
 function renderList(range) {
   const byDay = listByDay(range);
   const days = Object.keys(byDay);
+  let d = range.from;
+  while (d <= range.to) {
+    if (!byDay[d] && dayMark(d).names.length > 0) { days.push(d); }
+    d = addDays(d, 1);
+  }
   if (days.length === 0) {
     return '<div class="empty-list">' + esc(rangeLabel(range)) + ' 還沒有安排</div>'
       + '<div class="btns"><button class="btn primary" data-act="add">＋ 新增活動</button></div>';
   }
   // 今天沒有活動時也放一條「今天」的線，讓人知道現在在哪
   const todayInRange = state.today >= range.from && state.today <= range.to;
-  if (todayInRange && !byDay[state.today]) { days.push(state.today); }
+  if (todayInRange && days.indexOf(state.today) < 0) { days.push(state.today); }
   days.sort();
 
   let html = '';
@@ -852,7 +868,9 @@ function renderList(range) {
       const year = day.slice(0, 4) !== state.today.slice(0, 4) ? day.slice(0, 4) + ' 年 ' : '';
       html += '<div class="month-label">' + year + Number(day.slice(5, 7)) + ' 月</div>';
     }
-    if (!byDay[day]) {
+    const events = byDay[day] || [];
+    const mark = dayMark(day);
+    if (events.length === 0 && mark.names.length === 0) {
       html += '<div class="today-line">今天 ' + esc(fmtDay(day)) + ' 沒有安排</div>';
       return;
     }
@@ -861,11 +879,15 @@ function renderList(range) {
     if (day < state.today) { classes.push('past'); }
     if (dowOf(day) === 0) { classes.push('sun'); }
     if (dowOf(day) === 6) { classes.push('sat'); }
+    if (mark.off) { classes.push('off'); }
+    if (events.length === 0) { classes.push('only-hol'); }
     html += '<section class="' + classes.join(' ') + '">'
       + '<button class="agenda-date" data-date="' + day + '" aria-label="' + esc(fmtDay(day)) + '">'
       + '<span class="dn">' + Number(day.slice(8)) + '</span>'
       + '<span class="dw">' + (day === state.today ? '今天' : '週' + DOW[dowOf(day)]) + '</span></button>'
-      + '<div class="agenda-events">' + byDay[day].map(function (ev) { return cardHtml(ev, day, false); }).join('') + '</div>'
+      + '<div class="agenda-events">'
+      + (mark.names.length ? '<div class="agenda-hol' + (mark.red ? ' red' : '') + '">' + esc(mark.names.join('、')) + '</div>' : '')
+      + events.map(function (ev) { return cardHtml(ev, day, false); }).join('') + '</div>'
       + '</section>';
   });
   return html;
@@ -888,9 +910,13 @@ function renderGrid(range, byDay, mode) {
     if (range.month && day.slice(0, 7) !== range.month) { classes.push('other'); }
     if (dowOf(day) === 0) { classes.push('sun'); }
     if (dowOf(day) === 6) { classes.push('sat'); }
+    const mark = dayMark(day);
+    if (mark.off) { classes.push('off'); }
     const label = first || day.slice(8) === '01' ? md(day) : String(Number(day.slice(8)));
     html += '<div class="' + classes.join(' ') + '" data-date="' + day + '">';
-    html += '<div class="num"><span>' + label + '</span></div>';
+    html += '<div class="num"><span>' + label + '</span>'
+      + (mark.names.length ? '<em class="hol' + (mark.red ? ' red' : '') + '">' + esc(mark.names.join('、')) + '</em>' : '')
+      + '</div>';
     list.slice(0, maxChips).forEach(function (ev) { html += chipHtml(ev, day); });
     if (list.length > maxChips) {
       html += '<div class="more">還有 ' + (list.length - maxChips) + ' 件</div>';
@@ -1016,7 +1042,8 @@ function renderSheet(force) {
   let title = '';
   let body = '';
   if (view.type === 'day') {
-    title = fmtDay(view.date);
+    const mark = dayMark(view.date);
+    title = fmtDay(view.date) + (mark.names.length ? ' ' + mark.names.join('、') : '');
     body = renderDaySheet(view.date);
   } else if (view.type === 'detail') {
     title = '活動';
@@ -1801,6 +1828,7 @@ function visitText(day) {
 /* 政府行事曆（社群整理的人事行政總處辦公日曆，一年一個檔）：算連假、補新年度的節日日期。讀不到就略過 */
 const GOV_CALENDAR_URL = 'https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/';
 const govYears = {};
+const govByDay = {};
 
 function loadGovYear(year) {
   if (year in govYears) { return; }
@@ -1810,11 +1838,49 @@ function loadGovYear(year) {
     return res.json();
   }).then(function (data) {
     govYears[year] = Array.isArray(data) ? data : null;
-    renderSheet(false);
+    if (govYears[year]) {
+      govYears[year].forEach(function (d) { govByDay[govDay(d)] = d; });
+    }
+    afterGovLoaded();
   }).catch(function () {
     govYears[year] = null;
-    renderSheet(false);
+    afterGovLoaded();
   });
+}
+
+function afterGovLoaded() {
+  if (state.key && state.me) { renderMain(); }
+  renderSheet(false);
+}
+
+/* 這段期間的節日換成 GAS 這次給的 */
+function setHolidayDays(range, holidays) {
+  Object.keys(state.holidayDays).forEach(function (day) {
+    if (day >= range.from && day <= range.to) { delete state.holidayDays[day]; }
+  });
+  holidays.forEach(function (h) {
+    if (!state.holidayDays[h.date]) { state.holidayDays[h.date] = []; }
+    state.holidayDays[h.date].push(h.name);
+  });
+}
+
+/*
+ * 行事曆上那天要標什麼：名字以「節日」分頁為準，那天沒有的話用政府行事曆的（例如補假）。
+ * off：平日放假（日期跟週末一樣紅）；red：政府的放假日，名字用紅字，其他（父親節、生日）用藍字
+ */
+function dayMark(day) {
+  loadGovYear(Number(day.slice(0, 4)));
+  const names = (state.holidayDays[day] || []).slice();
+  const gov = govByDay[day];
+  const weekend = dowOf(day) === 0 || dowOf(day) === 6;
+  if (names.length === 0 && gov && gov.description) {
+    names.push(gov.description.split('/')[0]);
+  }
+  return {
+    names: names,
+    off: Boolean(gov && gov.isHoliday && !weekend),
+    red: Boolean(gov && gov.isHoliday && gov.description),
+  };
 }
 
 function govDay(item) {
@@ -2114,6 +2180,7 @@ async function refresh() {
     // 還在背景存的那幾筆，以畫面上已經改好的為準
     Object.keys(savingEvents).forEach(function (id) { applyEvent(savingEvents[id]); });
     state.tasks = res.tasks || [];
+    setHolidayDays(range, res.holidays || []);
     Object.keys(savingTasks).forEach(function (id) { putTask(id, savingTasks[id]); });
     state.lastRefresh = Date.now();
     saveStore();
