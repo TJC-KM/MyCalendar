@@ -349,7 +349,11 @@ textarea { resize: vertical; }
 .h-name b { font-size: 16px; }
 .h-name span, .h-visit small { font-size: 13px; color: var(--muted); }
 .h-visit { text-align: right; }
-.note-btn { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 18px; cursor: pointer; }
+.h-btns { display: flex; gap: 6px; }
+.h-btns .btn.small { min-height: 38px; padding: 0 10px; }
+.holiday-rule { margin-top: 6px; padding: 2px 0 2px 8px; border-left: 3px solid var(--line); font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.holiday-rule span { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; }
+.section-title.first { margin-top: 4px; }
 .holiday-card { padding: 8px 10px 8px 12px; }
 .agreement-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--accent-bg); margin-bottom: 8px; }
 .agreement-card.private { background: var(--past); }
@@ -1192,7 +1196,7 @@ function categoryOptions() {
 
 function renderEdit(view) {
   const ev = view.id ? state.byId[view.id] : null;
-  const data = ev || { title: '', startDate: view.date, endDate: view.date, startTime: '', endTime: '', period: '', who: BOTH, category: '', note: '' };
+  const data = ev || { title: view.title || '', startDate: view.date, endDate: view.date, startTime: '', endTime: '', period: '', who: BOTH, category: '', note: '' };
   const periodOptions = [{ value: '', label: '整天' }].concat(PERIODS.map(function (p) { return { value: p, label: p }; }));
   const hasTime = Boolean(data.startTime);
   const hint = ev
@@ -1865,7 +1869,8 @@ function govHolidayDates(year, days) {
 function renderHolidays(year) {
   loadGovYear(year);
   const gov = govYears[year];
-  let html = noteCard('@public', '給家人看的約定', '長輩連結看得到', state.family.agreement,
+  let html = '<div class="section-title first">大方向（整體的原則、背景，不會排進行事曆）</div>'
+    + noteCard('@public', '給家人看的約定', '長輩連結看得到', state.family.agreement,
     '還沒寫。可以寫例如：春節、中秋怎麼安排；一年去花蓮幾趟。')
     + noteCard('@private', '只有我們看的筆記', '長輩看不到', state.family.notes,
       '還沒寫。不想讓長輩看到的想法寫在這裡，例如台中多久吃一次飯、每個連假至少留幾天給自己。');
@@ -1890,17 +1895,21 @@ function renderHolidays(year) {
     html += '<p class="hint">政府的 ' + year + ' 年行事曆還沒公布（通常年中公布），或暫時讀不到。</p>';
   }
 
-  html += '<div class="section-title">' + year + ' 年的節日（✎ 寫的說明，長輩連結也看得到）</div><div class="holiday-list">';
+  html += '<div class="section-title">' + year + ' 年的節日</div>'
+    + '<p class="hint">「行事曆」是那天實際排了去哪一家（看那天選了哪一家類別的活動）。要排就按「＋ 排」新增活動；「原則」只寫這個節日怎麼安排的文字，不會排進行事曆，兩家長輩都看得到。</p>'
+    + '<div class="holiday-list">';
   state.family.holidays.forEach(function (holiday) {
     const date = holidayDate(holiday, year);
     const lastYear = holidayDate(holiday, year - 1);
     html += '<div class="holiday-card"><div class="holiday-line">'
       + '<div class="h-name"><b>' + esc(holiday.name) + '</b><span>' + (date ? esc(fmtDay(date)) : '日期還沒填') + '</span></div>'
-      + '<div class="h-visit"><b>' + esc(date ? visitText(date) : '—') + '</b>'
+      + '<div class="h-visit"><small>行事曆</small><b>' + esc(date ? visitText(date) : '—') + '</b>'
       + (lastYear ? '<small>前一年：' + esc(visitText(lastYear)) + '</small>' : '') + '</div>'
-      + '<button class="note-btn" data-act="note-edit" data-name="' + esc(holiday.name) + '" aria-label="寫' + esc(holiday.name) + '的說明">✎</button>'
-      + '</div>'
-      + (holiday.note ? '<div class="agreement-text">' + esc(holiday.note) + '</div>' : '')
+      + '<div class="h-btns">'
+      + (date ? '<button class="btn small" data-act="holiday-add" data-date="' + esc(date) + '" data-name="' + esc(holiday.name) + '" aria-label="把' + esc(holiday.name) + '排進行事曆">＋ 排</button>' : '')
+      + '<button class="btn small" data-act="note-edit" data-name="' + esc(holiday.name) + '" aria-label="寫' + esc(holiday.name) + '的原則">原則</button>'
+      + '</div></div>'
+      + (holiday.note ? '<div class="holiday-rule"><span>原則</span>' + esc(holiday.note) + '</div>' : '')
       + '</div>';
   });
   html += '</div>';
@@ -1915,7 +1924,7 @@ function renderHolidays(year) {
       + '</div></div>';
   });
   html += '</div>';
-  html += '<p class="hint">長輩看得到：給家人看的約定、上面的節日紀錄（兩家都看得到）與 ✎ 說明、要去他們那一家的行程（還沒確認的會寫「還在安排」）。看不到：統計、我們的時間、筆記、一般活動、另一家的平常行程、留言和備註。連結傳出去不想給看了，按「換掉」，舊連結馬上失效。</p>';
+  html += '<p class="hint">長輩看得到：給家人看的約定、上面的節日紀錄（兩家都看得到）與節日的原則、要去他們那一家的行程（還沒確認的會寫「還在安排」）。看不到：統計、我們的時間、筆記、一般活動、另一家的平常行程、留言和備註。連結傳出去不想給看了，按「換掉」，舊連結馬上失效。</p>';
   return html;
 }
 
@@ -1999,23 +2008,30 @@ function renderNoteEdit(name) {
   let label = '';
   let rows = 8;
   let max = 3000;
+  let hint = '';
+  let placeholder = '';
   if (name === '@public') {
     text = state.family ? state.family.agreement : '';
     label = '給家人看的約定（長輩連結看得到）';
+    hint = '整體的大方向、背景說明，不會排進行事曆。';
   } else if (name === '@private') {
     text = state.family ? state.family.notes : '';
     label = '只有我們看的筆記（長輩看不到）';
+    hint = '整體的大方向、背景說明，不會排進行事曆。';
   } else {
     const holiday = findHoliday(name);
     if (!holiday) { return '<p class="empty-text">找不到這個節日</p>'; }
     text = holiday.note;
-    label = name + '的說明（長輩連結也看得到）';
+    label = name + '的原則（兩家長輩都看得到）';
+    hint = '這裡只寫文字，不會排進行事曆。要排活動，回上一頁按「＋ 排」。';
+    placeholder = '例如：一年台中、一年花蓮輪流';
     rows = 4;
     max = 1000;
   }
   return '<form id="noteForm" autocomplete="off">'
     + '<label class="field"><span>' + esc(label) + '</span>'
-    + '<textarea name="note" rows="' + rows + '" maxlength="' + max + '">' + esc(text) + '</textarea></label>'
+    + '<textarea name="note" rows="' + rows + '" maxlength="' + max + '" placeholder="' + esc(placeholder) + '">' + esc(text) + '</textarea></label>'
+    + (hint ? '<p class="hint">' + esc(hint) + '</p>' : '')
     + '<div class="btns"><button type="submit" class="btn primary">儲存</button></div>'
     + '</form>';
 }
@@ -2023,7 +2039,7 @@ function renderNoteEdit(name) {
 function noteTitle(name) {
   if (name === '@public') { return '給家人看的約定'; }
   if (name === '@private') { return '只有我們看的筆記'; }
-  return '「' + name + '」的說明';
+  return '「' + name + '」的原則';
 }
 
 let savingNote = false;
@@ -2210,6 +2226,10 @@ document.addEventListener('click', function (e) {
   if (act === 'family-year') { state.familyYear += Number(target.dataset.dir); renderSheet(true); return; }
   if (act === 'note-edit') { openSheet({ type: 'noteEdit', id: target.dataset.name }); return; }
   if (act === 'fill-dates') { fillDates(); return; }
+  if (act === 'holiday-add') {
+    openSheet({ type: 'edit', id: '', date: target.dataset.date, title: target.dataset.name });
+    return;
+  }
   if (act === 'copy-link') { copyFamilyLink(Number(target.dataset.index)); return; }
   if (act === 'reset-link') { resetFamilyLink(target.dataset.family, Number(target.dataset.index)); return; }
   if (act === 'task-toggle') { toggleTask(target.dataset.task); return; }
