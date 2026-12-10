@@ -23,6 +23,11 @@
   --ok-bg: #dcfce7;
   --wait: #b45309;
   --wait-bg: #fef3c7;
+  /* 兩家的顏色跟行事曆一樣：成員1家藍、成員2家粉紅 */
+  --f1: #2563eb;
+  --f1-bg: #dbeafe;
+  --f2: #db2777;
+  --f2-bg: #fce7f3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -37,6 +42,10 @@
     --ok-bg: #143322;
     --wait: #fbbf24;
     --wait-bg: #3d2e0b;
+    --f1: #60a5fa;
+    --f1-bg: #172a4d;
+    --f2: #f472b6;
+    --f2-bg: #4a1d36;
   }
 }
 * { box-sizing: border-box; }
@@ -61,10 +70,26 @@ h2 { font-size: 21px; margin: 28px 0 10px; }
 .tag.ok { background: var(--ok-bg); color: var(--ok); }
 .tag.wait { background: var(--wait-bg); color: var(--wait); }
 .agreement { white-space: pre-wrap; word-break: break-word; background: var(--accent-bg); }
-.holiday b { font-size: 20px; }
-.holiday .years { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
-.holiday .years span { color: var(--muted); }
-.holiday .note { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.hint { color: var(--muted); font-size: 17px; margin: -4px 0 12px; }
+/* 節日紀錄：一年一張卡，一個節日一列：節日＋日期｜在哪裡（靠右對齊，往下看就知道在哪一家） */
+.year-card .title { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+.year-card .title small { font-size: 17px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.year-card .row {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
+  padding: 8px 0; border-top: 1px solid var(--line);
+}
+.year-card .what { min-width: 0; }
+.year-card .what b { margin-right: 8px; }
+.year-card .date { color: var(--muted); white-space: nowrap; }
+.rules { background: var(--accent-bg); }
+.rules h3 { font-size: 19px; margin: 0 0 2px; }
+.rules .rule + .rule { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.rules p { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.place { white-space: nowrap; font-weight: 700; padding: 1px 10px; border-radius: 999px; }
+.place.f1 { background: var(--f1-bg); color: var(--f1); }
+.place.f2 { background: var(--f2-bg); color: var(--f2); }
+.place.both { background: var(--line); }
+.place.none { border: 1px dashed var(--muted); color: var(--muted); font-weight: 400; }
 .empty { color: var(--muted); }
 .reload {
   display: block; width: 100%; margin-top: 28px; min-height: 56px; border-radius: 14px;
@@ -130,11 +155,88 @@ function familyKey() {
   try { return localStorage.getItem(STORE_KEY) || ''; } catch (e) { return ''; }
 }
 
-function placeName(y, families, today) {
-  if (y.at === '成員1家') { return families[0]; }
-  if (y.at === '成員2家') { return families[1]; }
-  if (y.at === '兩邊') { return '兩邊都有'; }
-  return y.date >= today ? '還沒排' : '沒有安排';
+/* 節日列用的短日期：年份已經在前面，例如 2/4（四） */
+function fmtShort(s) {
+  const d = parseDay(s);
+  return (d.getMonth() + 1) + '/' + d.getDate() + '（' + DOW[d.getDay()] + '）';
+}
+
+/* 那一年在哪裡過：標籤文字與顏色 */
+function placeTag(y, families) {
+  if (y.at === '成員1家') { return '<span class="place f1">' + esc(families[0]) + '</span>'; }
+  if (y.at === '成員2家') { return '<span class="place f2">' + esc(families[1]) + '</span>'; }
+  if (y.at === '兩邊') { return '<span class="place both">兩邊都有</span>'; }
+  return '<span class="place none">還沒排</span>';
+}
+
+function yearTitle(year, today) {
+  const diff = year - Number(today.slice(0, 4));
+  let label = '';
+  if (diff === 0) { label = '今年'; }
+  if (diff === 1) { label = '明年'; }
+  if (diff === -1) { label = '去年'; }
+  return year + ' 年' + (label ? '<small>' + label + '</small>' : '');
+}
+
+/*
+ * 按年份整理：只列有寫原則、或哪一年有去哪一家的節日。
+ * 過去沒有紀錄的不列（多半是開始用行事曆以前），還沒到的列「還沒排」。新的年份在上面，同一年依日期
+ */
+function holidayYears(holidays, today) {
+  const byYear = {};
+  holidays.forEach(function (holiday) {
+    if (!holiday.note && !holiday.years.some(function (y) { return y.at; })) { return; }
+    holiday.years.forEach(function (y) {
+      if (!y.at && y.date < today) { return; }
+      if (!byYear[y.year]) { byYear[y.year] = []; }
+      byYear[y.year].push({ name: holiday.name, date: y.date, at: y.at });
+    });
+  });
+  return Object.keys(byYear).sort().reverse().map(function (year) {
+    const rows = byYear[year].sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    return { year: Number(year), rows: rows };
+  });
+}
+
+/* 原則一樣的節日合在一起寫，例如「小年夜、除夕」 */
+function holidayRules(holidays) {
+  const rules = [];
+  holidays.forEach(function (holiday) {
+    if (!holiday.note) { return; }
+    const same = rules.filter(function (r) { return r.note === holiday.note; })[0];
+    if (same) {
+      same.names.push(holiday.name);
+    } else {
+      rules.push({ names: [holiday.name], note: holiday.note });
+    }
+  });
+  return rules;
+}
+
+function renderHolidays(data) {
+  const years = holidayYears(data.holidays, data.today);
+  const rules = holidayRules(data.holidays);
+  if (years.length === 0 && rules.length === 0) {
+    return '<p class="empty">還沒有紀錄。</p>';
+  }
+  let html = '<p class="hint">每個節日在哪裡過，排好就會更新。</p><div class="list">';
+  years.forEach(function (group) {
+    html += '<div class="card year-card"><div class="title">' + yearTitle(group.year, data.today) + '</div>';
+    group.rows.forEach(function (row) {
+      html += '<div class="row"><span class="what"><b>' + esc(row.name) + '</b>'
+        + '<span class="date">' + esc(fmtShort(row.date)) + '</span></span>'
+        + placeTag(row, data.families) + '</div>';
+    });
+    html += '</div>';
+  });
+  if (rules.length > 0) {
+    html += '<div class="card rules">';
+    rules.forEach(function (rule) {
+      html += '<div class="rule"><h3>' + esc(rule.names.join('、')) + '的原則</h3><p>' + esc(rule.note) + '</p></div>';
+    });
+    html += '</div>';
+  }
+  return html + '</div>';
 }
 
 function render(data) {
@@ -160,24 +262,7 @@ function render(data) {
     ? '<div class="card agreement">' + esc(data.agreement) + '</div>'
     : '<p class="empty">還沒有寫。</p>';
 
-  // 只列有說明、或哪一年有去哪一家的節日；新的年份在上面
-  const shown = data.holidays.filter(function (holiday) {
-    return holiday.note || holiday.years.some(function (y) { return y.at; });
-  });
-  html += '<h2>節日紀錄</h2>';
-  if (shown.length === 0) {
-    html += '<p class="empty">還沒有紀錄。</p>';
-  } else {
-    html += '<div class="list">';
-    shown.forEach(function (holiday) {
-      html += '<div class="card holiday"><b>' + esc(holiday.name) + '</b><div class="years">';
-      holiday.years.slice().reverse().forEach(function (y) {
-        html += '<div>' + y.year + ' 年　' + esc(placeName(y, data.families, data.today)) + '　<span>' + esc(fmtDay(y.date)) + '</span></div>';
-      });
-      html += '</div>' + (holiday.note ? '<div class="note">' + esc(holiday.note) + '</div>' : '') + '</div>';
-    });
-    html += '</div>';
-  }
+  html += '<h2>節日紀錄</h2>' + renderHolidays(data);
 
   html += '<button class="reload" onclick="load()">重新整理</button>'
     + '<p class="foot">這一頁會跟著我們的行事曆自動更新。想改時間，直接跟我們說就好。</p>';
