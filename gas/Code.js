@@ -7,6 +7,7 @@
 const SPREADSHEET_ID = '1F_Y9K35er3HHPVVjgxmc6KAcQoxz3s1MH9a3EnxquyE';
 const EVENT_SHEET = '活動';
 const TASK_SHEET = '待辦';
+const HOLIDAY_SHEET = '節日';
 const SETTING_SHEET = '設定';
 const TIME_ZONE = 'Asia/Taipei';
 
@@ -30,6 +31,7 @@ const COLUMNS = [
   ['period', '時段'],
   ['title', '標題'],
   ['who', '參加'],
+  ['category', '類別'],
   ['note', '備註'],
   ['status', '狀態'],
   ['proposedBy', '提出人'],
@@ -43,10 +45,42 @@ const COLUMNS = [
 ];
 
 /** 改了這些欄位，要另一個人重新確認；只改備註不用 */
-const CONFIRM_FIELDS = ['startDate', 'endDate', 'startTime', 'endTime', 'period', 'title', 'location', 'who'];
+const CONFIRM_FIELDS = ['startDate', 'endDate', 'startTime', 'endTime', 'period', 'title', 'location', 'who', 'category'];
 
 /** 「時段」可以填的值；空白＝整天。有填開始時間時，時段依開始時間自動決定 */
 const PERIODS = ['上午', '下午', '晚上'];
+
+/** 「類別」可以填的值；空白＝一般。畫面上顯示的家名在「設定」分頁的「成員1的家」「成員2的家」 */
+const FAMILY1 = '成員1家';
+const FAMILY2 = '成員2家';
+const KEEP = '保留';
+const CATEGORIES = [FAMILY1, FAMILY2, KEEP];
+
+/** 「節日」分頁的固定欄位；另外每一年一欄（表頭寫 2027、2028…），填那年的日期 */
+const HOLIDAY_COLUMNS = [
+  ['name', '節日'],
+  ['rule', '規則'],
+  ['startYear', '起始年'],
+  ['startFamily', '起始年去'],
+  ['fixedDate', '固定日期'],
+  ['note', '說明'],
+];
+const HOLIDAY_RULES = ['輪流', '拆半', '固定', '自由'];
+
+/**
+ * 建「節日」分頁時預先填的資料。規則是建議值，要兩個人討論後改。
+ * 日期來源：人事行政總處 116 年辦公日曆表、中央氣象署 117 年日曆資料表；農曆節日每年不同，以後的年份要另外加
+ */
+const DEFAULT_HOLIDAY_YEARS = ['2027', '2028'];
+const DEFAULT_HOLIDAYS = [
+  ['除夕', '輪流', '2027', FAMILY1, '', '年夜飯；跟初二錯開，兩家每年對調', '2027-02-05', '2028-01-25'],
+  ['初一', '自由', '', '', '', '', '2027-02-06', '2028-01-26'],
+  ['初二', '輪流', '2027', FAMILY2, '', '台灣習俗回娘家；跟除夕錯開，兩家每年對調', '2027-02-07', '2028-01-27'],
+  ['母親節', '拆半', '2027', FAMILY2, '', '當天（星期日）一家、前一天另一家，每年對調', '2027-05-09', '2028-05-14'],
+  ['端午', '自由', '', '', '', '', '2027-06-09', '2028-05-28'],
+  ['父親節', '自由', '', '', '08-08', '', '', ''],
+  ['中秋', '輪流', '2027', FAMILY1, '', '', '2027-09-15', '2028-10-03'],
+];
 
 /** 「待辦」分頁的欄位；完成填 Y */
 const TASK_COLUMNS = [
@@ -75,6 +109,8 @@ const SETTINGS_CACHE_SECONDS = 300;
 const SETTING_ROWS = [
   ['成員1', '老公', '顯示在網頁上的名字。改名後，舊活動的建立人、提出人不會跟著改'],
   ['成員2', '老婆', '同上'],
+  ['成員1的家', '老公家', '「回老家」類別顯示的名字，例如張家。改名不影響舊資料'],
+  ['成員2的家', '老婆家', '同上'],
   ['鑰匙', '', '執行 setup 時自動產生，沒有它網頁不能用。要換一組：清空這格再執行 setup，舊連結就失效，兩支手機都要點新連結'],
   ['秘密連結', '', '把這個網址傳給要用的人，手機點一次就會記住。執行 setup 會自動更新'],
 ];
@@ -104,7 +140,7 @@ function handleRequest(req) {
     fail('連結不對，或鑰匙已經換了：請用試算表「設定」分頁的秘密連結重新打開', 'KEY');
   }
   if (req.action === 'hello') {
-    return { ok: true, members: settings.members };
+    return { ok: true, members: settings.members, families: settings.families };
   }
 
   const who = String(req.who || '');
@@ -114,6 +150,9 @@ function handleRequest(req) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   if (req.action === 'list') {
     return listEvents(ss, settings, who, req);
+  }
+  if (req.action === 'family') {
+    return familyData(ss, settings);
   }
 
   const lock = LockService.getScriptLock();
@@ -125,7 +164,17 @@ function handleRequest(req) {
       SpreadsheetApp.flush();
       return result;
     }
+    if (req.action === 'holidaySave') {
+      const holiday = saveHoliday(ss, req.holiday || {});
+      SpreadsheetApp.flush();
+      return { ok: true, holiday: holiday };
+    }
     const table = readEvents(ss);
+    if (req.action === 'saveMany') {
+      const result = saveManyEvents(table, settings, who, req.events || []);
+      SpreadsheetApp.flush();
+      return result;
+    }
     let event;
     if (req.action === 'save') {
       event = saveEvent(table, settings, who, req);
@@ -179,9 +228,79 @@ function listEvents(ss, settings, who, req) {
     }
   });
   return {
-    ok: true, members: settings.members, today: today,
+    ok: true, members: settings.members, families: settings.families, today: today,
     events: events, todo: todo, waiting: waiting, tasks: listTasks(ss),
   };
+}
+
+/**
+ * 「回老家」畫面用：節日規則與日期，加上所有有類別、沒取消的活動（不限年份，給統計與歷年紀錄用）
+ */
+function familyData(ss, settings) {
+  const events = [];
+  readEvents(ss).items.forEach(function (item) {
+    const ev = item.data;
+    if (ev.startDate && ev.category && ev.status !== STATUS.CANCELLED) {
+      events.push(ev);
+    }
+  });
+  return { ok: true, families: settings.families, today: todayString(), holidays: listHolidays(ss), events: events };
+}
+
+/**
+ * 新增一筆活動：待確認、提出人是自己；logText 寫進留言紀錄
+ */
+function createEvent(table, who, input, logText) {
+  const now = nowString();
+  const created = {
+    id: Utilities.getUuid().replace(/-/g, '').slice(0, 12),
+    startDate: input.startDate,
+    endDate: input.endDate,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    period: input.period,
+    title: input.title,
+    location: input.location,
+    who: input.who,
+    category: input.category,
+    note: input.note,
+    status: STATUS.PENDING,
+    proposedBy: who,
+    repliedBy: '',
+    repliedAt: '',
+    createdBy: who,
+    createdAt: now,
+    updatedAt: now,
+    log: appendLog('', who, logText),
+  };
+  writeRow(table, nextEmptyRow(table), null, created);
+  table.items.push({ row: 0, raw: null, data: created });
+  return created;
+}
+
+/**
+ * 一次新增多筆（依節日規則產生的安排）。同一天、同類別、同標題又沒取消的已經有了，就跳過不重複建
+ */
+function saveManyEvents(table, settings, who, sources) {
+  if (sources.length === 0 || sources.length > 30) {
+    fail('一次要新增 1～30 筆');
+  }
+  const inputs = sources.map(function (source) { return cleanInput(source, settings); });
+  const created = [];
+  const skipped = [];
+  inputs.forEach(function (input) {
+    const exists = table.items.some(function (item) {
+      const ev = item.data;
+      return ev.status !== STATUS.CANCELLED && ev.startDate === input.startDate
+        && ev.category === input.category && ev.title === input.title;
+    });
+    if (exists) {
+      skipped.push(input.title + '（' + shortDate(input.startDate) + '）');
+    } else {
+      created.push(createEvent(table, who, input, '依節日規則新增'));
+    }
+  });
+  return { ok: true, events: created, skipped: skipped };
 }
 
 /**
@@ -203,35 +322,13 @@ function saveEvent(table, settings, who, req) {
   const now = nowString();
 
   if (!source.id) {
-    const created = {
-      id: Utilities.getUuid().replace(/-/g, '').slice(0, 12),
-      startDate: input.startDate,
-      endDate: input.endDate,
-      startTime: input.startTime,
-      endTime: input.endTime,
-      period: input.period,
-      title: input.title,
-      location: input.location,
-      who: input.who,
-      note: input.note,
-      status: STATUS.PENDING,
-      proposedBy: who,
-      repliedBy: '',
-      repliedAt: '',
-      createdBy: who,
-      createdAt: now,
-      updatedAt: now,
-      log: '',
-    };
-    created.log = appendLog('', who, '新增');
-    writeRow(table, nextEmptyRow(table), null, created);
-    return created;
+    return createEvent(table, who, input, '新增');
   }
 
   const item = findItem(table, source.id);
   checkFresh(item, req.baseUpdatedAt);
   const ev = item.data;
-  const changes = describeChanges(ev, input);
+  const changes = describeChanges(ev, input, settings);
   if (changes.length === 0) {
     return ev;
   }
@@ -360,8 +457,12 @@ function cleanInput(source, settings) {
     period: cleanText(source.period, 10),
     location: cleanText(source.location, 200),
     who: cleanText(source.who, 50) || BOTH,
+    category: cleanText(source.category, 20),
     note: cleanText(source.note, 2000),
   };
+  if (input.category && CATEGORIES.indexOf(input.category) < 0) {
+    fail('類別只能選一般、兩邊的家、我們的時間');
+  }
   if (input.startTime) {
     input.period = periodOf(input.startTime);
   }
@@ -395,7 +496,7 @@ function cleanInput(source, settings) {
 /**
  * 列出這次改了什麼，寫進留言紀錄；沒改回傳空陣列
  */
-function describeChanges(ev, input) {
+function describeChanges(ev, input, settings) {
   const changes = [];
   if (ev.startDate !== input.startDate || ev.endDate !== input.endDate) {
     changes.push('日期 ' + formatDateRange(ev) + '→' + formatDateRange(input));
@@ -411,6 +512,9 @@ function describeChanges(ev, input) {
   }
   if (ev.who !== input.who) {
     changes.push('參加改成' + input.who);
+  }
+  if (ev.category !== input.category) {
+    changes.push('類別改成' + categoryLabel(input.category, settings));
   }
   if (ev.note !== input.note) {
     changes.push('備註');
@@ -455,6 +559,22 @@ function shortDate(dateString) {
   return Number(parts[1]) + '/' + Number(parts[2]);
 }
 
+/**
+ * 類別存的值轉成畫面上的名字（成員1家 → 設定裡的「成員1的家」，例如老公家）
+ */
+function categoryLabel(category, settings) {
+  if (category === FAMILY1) {
+    return settings.families[0];
+  }
+  if (category === FAMILY2) {
+    return settings.families[1];
+  }
+  if (category === KEEP) {
+    return '我們的時間';
+  }
+  return '一般';
+}
+
 function readSettings() {
   const cache = CacheService.getScriptCache();
   const cached = cache.get(SETTINGS_CACHE_KEY);
@@ -466,18 +586,32 @@ function readSettings() {
   if (!sheet) {
     fail('試算表沒有「設定」分頁：請在 GAS 編輯器執行一次 setup');
   }
-  const values = sheet.getDataRange().getDisplayValues();
-  const map = {};
-  values.forEach(function (row) {
-    map[String(row[0]).trim()] = String(row[1] === undefined ? '' : row[1]).trim();
-  });
+  let map = readSettingMap(sheet);
+  // 程式加了新的設定項目（例如「成員1的家」）時自動補上
+  const missingRow = SETTING_ROWS.some(function (row) { return !(row[0] in map); });
+  if (missingRow) {
+    setupSettingSheet(ss);
+    map = readSettingMap(sheet);
+  }
   const members = [map['成員1'] || '', map['成員2'] || ''];
   if (!members[0] || !members[1] || members[0] === members[1] || members.indexOf(BOTH) >= 0) {
     fail('「設定」分頁的成員1、成員2 要填兩個不同的名字，也不能叫「' + BOTH + '」');
   }
-  const settings = { members: members, key: map['鑰匙'] || '' };
+  const families = [map['成員1的家'] || members[0] + '家', map['成員2的家'] || members[1] + '家'];
+  const settings = { members: members, families: families, key: map['鑰匙'] || '' };
   cache.put(SETTINGS_CACHE_KEY, JSON.stringify(settings), SETTINGS_CACHE_SECONDS);
   return settings;
+}
+
+function readSettingMap(sheet) {
+  const map = {};
+  sheet.getDataRange().getDisplayValues().forEach(function (row) {
+    const name = String(row[0]).trim();
+    if (name) {
+      map[name] = String(row[1] === undefined ? '' : row[1]).trim();
+    }
+  });
+  return map;
 }
 
 /**
@@ -504,10 +638,12 @@ function readTable(ss, sheetName, columns, repaired) {
     return repairTable(ss, sheetName, columns, repaired, '「' + sheetName + '」分頁少了欄位「' + missing + '」');
   }
 
+  // 第一個欄位（ID 或節日名稱）空白的列當作空列
+  const keyIndex = col[columns[0][0]];
   const items = [];
   for (let r = 1; r < values.length; r++) {
     const raw = values[r];
-    if (!String(raw[col.id]).trim()) {
+    if (!String(raw[keyIndex]).trim()) {
       continue;
     }
     const data = {};
@@ -530,9 +666,72 @@ function repairTable(ss, sheetName, columns, repaired, problem) {
     setupEventSheet(ss);
   } else if (sheetName === TASK_SHEET) {
     setupTaskSheet(ss);
+  } else if (sheetName === HOLIDAY_SHEET) {
+    setupHolidaySheet(ss);
   }
   SpreadsheetApp.flush();
   return readTable(ss, sheetName, columns, true);
+}
+
+/**
+ * 讀「節日」分頁：規則欄位，加上每一年的日期（表頭是四位數年份的欄位）
+ */
+function listHolidays(ss) {
+  const table = readTable(ss, HOLIDAY_SHEET, HOLIDAY_COLUMNS);
+  const yearColumns = [];
+  table.header.forEach(function (label, index) {
+    if (/^\d{4}$/.test(label)) {
+      yearColumns.push({ year: label, index: index });
+    }
+  });
+  return table.items.map(function (item) {
+    const holiday = item.data;
+    holiday.dates = {};
+    yearColumns.forEach(function (yc) {
+      const date = normalizeDate(item.raw[yc.index]);
+      if (date) {
+        holiday.dates[yc.year] = date;
+      }
+    });
+    return holiday;
+  });
+}
+
+/**
+ * 改一個節日的規則（規則、起始年、起始年去哪家）；日期與其他欄位不動
+ */
+function saveHoliday(ss, source) {
+  const table = readTable(ss, HOLIDAY_SHEET, HOLIDAY_COLUMNS);
+  const name = cleanText(source.name, 50);
+  let item = null;
+  table.items.forEach(function (candidate) {
+    if (candidate.data.name === name) {
+      item = candidate;
+    }
+  });
+  if (!item) {
+    fail('找不到節日「' + name + '」，請重新整理', 'STALE');
+  }
+  const rule = cleanText(source.rule, 10);
+  const startYear = cleanText(source.startYear, 4);
+  const startFamily = cleanText(source.startFamily, 20);
+  if (HOLIDAY_RULES.indexOf(rule) < 0) {
+    fail('規則只能選輪流、拆半、固定、自由');
+  }
+  if (rule !== '自由') {
+    if (startFamily !== FAMILY1 && startFamily !== FAMILY2) {
+      fail('要選從哪一家開始');
+    }
+    if (rule !== '固定' && !/^\d{4}$/.test(startYear)) {
+      fail('起始年要填四位數的年份，例如 2027');
+    }
+  }
+  const holiday = item.data;
+  holiday.rule = rule;
+  holiday.startYear = rule === '自由' || rule === '固定' ? '' : startYear;
+  holiday.startFamily = rule === '自由' ? '' : startFamily;
+  writeRow(table, item.row, item.raw, holiday);
+  return holiday;
 }
 
 /**
@@ -758,12 +957,13 @@ function fail(message, code) {
 }
 
 /**
- * 建立或補齊「活動」「待辦」「設定」分頁。可以重複執行，不會動到已經有的資料
+ * 建立或補齊「活動」「待辦」「節日」「設定」分頁。可以重複執行，不會動到已經有的資料
  */
 function setup() {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   setupEventSheet(ss);
   setupTaskSheet(ss);
+  setupHolidaySheet(ss);
   setupSettingSheet(ss);
   CacheService.getScriptCache().remove(SETTINGS_CACHE_KEY);
   Logger.log('完成。秘密連結在「設定」分頁；要改名字也在那裡。');
@@ -791,6 +991,24 @@ function setupTaskSheet(ss) {
   }
   const wide = { '內容': 260, '完成時間': 140, '建立時間': 140, '修改時間': 140 };
   setupHeader(sheet, TASK_COLUMNS, wide);
+}
+
+/**
+ * 沒有「節日」分頁就建一個，並填入預設的節日、建議規則與 2027、2028 年的日期；已經有的只補缺的欄位
+ */
+function setupHolidaySheet(ss) {
+  let sheet = ss.getSheetByName(HOLIDAY_SHEET);
+  const wide = { '節日': 80, '說明': 300, '起始年去': 90 };
+  if (sheet) {
+    setupHeader(sheet, HOLIDAY_COLUMNS, wide);
+    return;
+  }
+  sheet = ss.insertSheet(HOLIDAY_SHEET, 2);
+  const header = HOLIDAY_COLUMNS.map(function (c) { return c[1]; }).concat(DEFAULT_HOLIDAY_YEARS);
+  const rows = [header].concat(DEFAULT_HOLIDAYS);
+  sheet.getRange(1, 1, sheet.getMaxRows(), header.length).setNumberFormat('@');
+  sheet.getRange(1, 1, rows.length, header.length).setValues(rows);
+  setupHeader(sheet, HOLIDAY_COLUMNS, wide);
 }
 
 /**
@@ -833,11 +1051,20 @@ function setupSettingSheet(ss) {
     sheet.getRange(1, 1, 1, 3).setValues([['項目', '值', '說明']]);
   }
   sheet.getRange(1, 1, sheet.getMaxRows(), 3).setNumberFormat('@');
-  const existing = sheet.getDataRange().getDisplayValues().map(function (row) { return String(row[0]).trim(); });
+  const current = readSettingMap(sheet);
   SETTING_ROWS.forEach(function (row) {
-    if (existing.indexOf(row[0]) < 0) {
-      sheet.appendRow(row);
+    if (row[0] in current) {
+      return;
     }
+    const added = row.slice();
+    // 家的預設名字跟著目前的成員名字，例如成員1叫阿明就是「阿明家」
+    if (row[0] === '成員1的家' && current['成員1']) {
+      added[1] = current['成員1'] + '家';
+    }
+    if (row[0] === '成員2的家' && current['成員2']) {
+      added[1] = current['成員2'] + '家';
+    }
+    sheet.appendRow(added);
   });
 
   // 鑰匙是空的才產生新的；秘密連結每次都照目前的鑰匙重寫

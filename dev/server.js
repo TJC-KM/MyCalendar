@@ -36,7 +36,13 @@ ev = call(A, 'save', { event: { title: '看電影', startDate: dayFromToday(-2),
 call(B, 'cancel', { id: ev.id, message: '太累了', baseUpdatedAt: ev.updatedAt });
 call(B, 'save', { event: { title: '牙醫', startDate: dayFromToday(12), startTime: '15:00', who: B } });
 call(A, 'save', { event: { title: '大掃除', startDate: dayFromToday(4), period: '上午', who: '兩人' } });
-call(B, 'save', { event: { title: '出國', startDate: dayFromToday(60), endDate: dayFromToday(64), who: '兩人' } });
+call(B, 'save', { event: { title: '出國', startDate: dayFromToday(60), endDate: dayFromToday(64), who: '兩人', category: '保留' } });
+// 回老家的範例：老公家 2 天（已確認）、老婆家 1 天（待確認）、2027 除夕已經自己排了老公家
+ev = call(A, 'save', { event: { title: '回老公家吃飯', startDate: dayFromToday(8), endDate: dayFromToday(9), who: '兩人', category: '成員1家' } });
+call(B, 'respond', { id: ev.id, status: '已確認', baseUpdatedAt: ev.updatedAt });
+call(B, 'save', { event: { title: '回老婆家', startDate: dayFromToday(15), who: '兩人', category: '成員2家' } });
+call(A, 'save', { event: { title: '除夕回老公家', startDate: '2027-02-05', who: '兩人', category: '成員1家' } });
+call(A, 'save', { event: { title: '兩人旅行', startDate: '2027-02-08', endDate: '2027-02-10', who: '兩人', category: '保留' } });
 function task(who, data) {
   const res = gas.post(Object.assign({ action: 'taskSave', who, key }, { task: data }));
   if (!res.ok) throw new Error(res.error);

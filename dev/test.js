@@ -37,12 +37,16 @@ test('setup 把舊的工作表1 改成活動、表頭換新', () => {
   assert.ok(sheet);
   assert.strictEqual(gas.spreadsheet.getSheetByName('工作表1'), null);
   assert.strictEqual(sheet.cells[0][0], 'ID');
-  assert.strictEqual(sheet.cells[0].length, 18);
+  assert.strictEqual(sheet.cells[0].length, 19);
   assert.ok(sheet.cells[0].includes('時段'));
+  assert.ok(sheet.cells[0].includes('類別'));
   assert.ok(!sheet.cells[0].includes('confirmed'));
   const setting = gas.spreadsheet.getSheetByName('設定');
-  assert.deepStrictEqual(setting.cells.map((r) => r[0]), ['項目', '成員1', '成員2', '鑰匙', '秘密連結']);
+  assert.deepStrictEqual(setting.cells.map((r) => r[0]), ['項目', '成員1', '成員2', '成員1的家', '成員2的家', '鑰匙', '秘密連結']);
   assert.deepStrictEqual(gas.spreadsheet.getSheetByName('待辦').cells[0].slice(0, 3), ['ID', '內容', '負責']);
+  const holidays = gas.spreadsheet.getSheetByName('節日').cells;
+  assert.deepStrictEqual(holidays[0], ['節日', '規則', '起始年', '起始年去', '固定日期', '說明', '2027', '2028']);
+  assert.deepStrictEqual(holidays.map((r) => r[0]).slice(1), ['除夕', '初一', '初二', '母親節', '端午', '父親節', '中秋']);
 });
 
 test('舊的活動分頁（沒有時段欄）跑 setup 會在最後補上，原有資料不動', () => {
@@ -151,7 +155,7 @@ test('setup 重複執行：不重複加設定列、不換鑰匙、不清資料',
   gas.spreadsheet.getSheetByName('設定').cells[1][1] = '阿明';
   call(gas, '阿明', 'save', { event: base });
   gas.context.setup();
-  assert.strictEqual(gas.spreadsheet.getSheetByName('設定').getLastRow(), 5);
+  assert.strictEqual(gas.spreadsheet.getSheetByName('設定').getLastRow(), 7);
   assert.strictEqual(settingValue(gas, '成員1'), '阿明');
   assert.strictEqual(settingValue(gas, '鑰匙'), gas.key);
   assert.strictEqual(gas.spreadsheet.getSheetByName('活動').getLastRow(), 2);
@@ -363,6 +367,99 @@ test('使用者自己加的欄位，存檔時不會被清掉', () => {
   sheet.cells[1][sheet.cells[0].indexOf('我的欄位')] = '保留我';
   call(gas, B, 'respond', { id: ev.id, status: '已確認', baseUpdatedAt: ev.updatedAt });
   assert.strictEqual(sheet.cells[1][sheet.cells[0].indexOf('我的欄位')], '保留我');
+});
+
+test('類別：存得進去、亂填擋下；改類別要對方重新確認，紀錄寫家的名字', () => {
+  const gas = freshGas();
+  assert.strictEqual(call(gas, A, 'save', { event: Object.assign({}, base, { category: '隔壁家' }) }).ok, false);
+  let ev = call(gas, A, 'save', { event: Object.assign({}, base, { category: '成員1家' }) }).event;
+  assert.strictEqual(ev.category, '成員1家');
+  ev = call(gas, B, 'respond', { id: ev.id, status: '已確認', baseUpdatedAt: ev.updatedAt }).event;
+  ev = call(gas, B, 'save', { event: Object.assign({}, ev, { category: '成員2家' }), baseUpdatedAt: ev.updatedAt }).event;
+  assert.strictEqual(ev.status, '待確認');
+  assert.strictEqual(ev.proposedBy, B);
+  assert.match(ev.log, /類別改成老婆家$/);
+});
+
+test('設定的家名：預設跟著成員名字；舊的設定分頁沒有這兩列會自動補', () => {
+  const gas = freshGas();
+  const setting = gas.spreadsheet.getSheetByName('設定');
+  setting.cells = setting.cells.filter((r) => r[0] !== '成員1的家' && r[0] !== '成員2的家');
+  setting.cells.find((r) => r[0] === '成員1')[1] = '阿明';
+  delete gas.cacheStore.settings;
+  const hello = gas.post({ action: 'hello', key: gas.key });
+  assert.ok(hello.ok, hello.error);
+  assert.deepStrictEqual(hello.families, ['阿明家', '老婆家']);
+  assert.strictEqual(settingValue(gas, '成員1的家'), '阿明家');
+  setting.cells.find((r) => r[0] === '成員2的家')[1] = '李家';
+  gas.context.setup();
+  assert.deepStrictEqual(call(gas, '阿明', 'hello').families, ['阿明家', '李家']);
+});
+
+test('回老家資料：節日含日期與固定日期；只回有類別、沒取消的活動', () => {
+  const gas = freshGas();
+  call(gas, A, 'save', { event: Object.assign({}, base, { title: '一般的' }) });
+  call(gas, A, 'save', { event: Object.assign({}, base, { title: '回老家', category: '成員1家' }) });
+  let gone = call(gas, A, 'save', { event: Object.assign({}, base, { title: '取消的', category: '成員2家' }) }).event;
+  call(gas, A, 'cancel', { id: gone.id, baseUpdatedAt: gone.updatedAt });
+  call(gas, A, 'save', { event: Object.assign({}, base, { title: '我們的', category: '保留' }) });
+  const res = call(gas, A, 'family');
+  assert.ok(res.ok, res.error);
+  assert.deepStrictEqual(res.events.map((e) => e.title).sort(), ['回老家', '我們的']);
+  const eve = res.holidays.find((h) => h.name === '除夕');
+  assert.deepStrictEqual(eve.dates, { 2027: '2027-02-05', 2028: '2028-01-25' });
+  assert.strictEqual(eve.rule, '輪流');
+  assert.strictEqual(eve.startFamily, '成員1家');
+  const father = res.holidays.find((h) => h.name === '父親節');
+  assert.strictEqual(father.fixedDate, '08-08');
+  assert.deepStrictEqual(father.dates, {});
+});
+
+test('節日分頁不見了，讀回老家資料時自動重建', () => {
+  const gas = freshGas();
+  gas.spreadsheet.sheets = gas.spreadsheet.sheets.filter((s) => s.name !== '節日');
+  const res = call(gas, A, 'family');
+  assert.ok(res.ok, res.error);
+  assert.strictEqual(res.holidays.length, 7);
+});
+
+test('改節日規則：只改規則三欄，日期保留；不合理的擋下', () => {
+  const gas = freshGas();
+  let res = call(gas, A, 'holidaySave', { holiday: { name: '中秋', rule: '輪流', startYear: '2028', startFamily: '成員2家' } });
+  assert.ok(res.ok, res.error);
+  const sheet = gas.spreadsheet.getSheetByName('節日');
+  const row = sheet.cells.find((r) => r[0] === '中秋');
+  assert.deepStrictEqual(row, ['中秋', '輪流', '2028', '成員2家', '', '', '2027-09-15', '2028-10-03']);
+  res = call(gas, A, 'holidaySave', { holiday: { name: '中秋', rule: '自由', startYear: '2028', startFamily: '成員2家' } });
+  assert.strictEqual(res.holiday.startYear, '');
+  assert.strictEqual(res.holiday.startFamily, '');
+  assert.strictEqual(call(gas, A, 'holidaySave', { holiday: { name: '中秋', rule: '亂排' } }).ok, false);
+  assert.strictEqual(call(gas, A, 'holidaySave', { holiday: { name: '中秋', rule: '輪流', startYear: '27', startFamily: '成員1家' } }).ok, false);
+  assert.strictEqual(call(gas, A, 'holidaySave', { holiday: { name: '中秋', rule: '固定', startFamily: '' } }).ok, false);
+  assert.strictEqual(call(gas, A, 'holidaySave', { holiday: { name: '沒有這個節', rule: '自由' } }).code, 'STALE');
+});
+
+test('批次新增：建立待確認的安排，同一筆不重複建，取消過的可以再建', () => {
+  const gas = freshGas();
+  const plan = [
+    { title: '除夕・老公家', startDate: '2027-02-05', who: '兩人', category: '成員1家' },
+    { title: '初二・老婆家', startDate: '2027-02-07', who: '兩人', category: '成員2家' },
+  ];
+  let res = call(gas, A, 'saveMany', { events: plan });
+  assert.ok(res.ok, res.error);
+  assert.strictEqual(res.events.length, 2);
+  assert.strictEqual(res.events[0].status, '待確認');
+  assert.match(res.events[0].log, /依節日規則新增$/);
+  assert.strictEqual(call(gas, B, 'list', { from: '2027-02-01', to: '2027-02-28' }).todo.length, 2);
+  res = call(gas, A, 'saveMany', { events: plan });
+  assert.strictEqual(res.events.length, 0);
+  assert.strictEqual(res.skipped.length, 2);
+  const eve = call(gas, A, 'list', { from: '2027-02-05', to: '2027-02-05' }).events[0];
+  call(gas, A, 'cancel', { id: eve.id, baseUpdatedAt: eve.updatedAt });
+  res = call(gas, A, 'saveMany', { events: plan });
+  assert.strictEqual(res.events.length, 1);
+  assert.strictEqual(call(gas, A, 'saveMany', { events: [] }).ok, false);
+  assert.strictEqual(call(gas, A, 'saveMany', { events: [{ title: '', startDate: '2027-01-01' }] }).ok, false);
 });
 
 console.log('\n全部通過：' + passed + ' 項');
