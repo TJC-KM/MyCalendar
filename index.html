@@ -319,7 +319,7 @@ textarea { resize: vertical; }
 .task-row.done .task-text { text-decoration: line-through; color: var(--muted); }
 .saving-tag { font-size: 13px; color: var(--muted); }
 
-/* 回老家 */
+/* 家人行程 */
 .family-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .tabs { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .tabs button { border: 0; background: var(--card); padding: 0 16px; height: 42px; font-size: 16px; cursor: pointer; }
@@ -407,7 +407,7 @@ textarea { resize: vertical; }
   <div class="top-row">
     <h1>出大事行事曆</h1>
     <button class="me-btn task-btn" data-act="tasks" id="taskBtn">☑ 待辦</button>
-    <button class="me-btn" data-act="family" aria-label="回老家">🏠</button>
+    <button class="me-btn" data-act="family" aria-label="家人行程">🏠</button>
     <button class="me-btn" data-act="me" id="meBtn">選擇身分</button>
   </div>
   <div class="top-row">
@@ -1027,7 +1027,7 @@ function renderSheet(force) {
     title = '修改待辦';
     body = renderTaskEdit(view.id);
   } else if (view.type === 'family') {
-    title = '回老家';
+    title = '家人行程';
     body = renderFamily();
   } else if (view.type === 'holidayEdit') {
     title = '「' + view.id + '」的規則';
@@ -1208,7 +1208,7 @@ function renderEdit(view) {
     + '<button type="button" class="link-btn" data-act="clear-time">不用準確時間</button>'
     + '</div>'
     + '<div class="field"><span>誰參加</span>' + segHtml('who', whoOptions(), data.who) + '</div>'
-    + '<div class="field"><span>類別（回老家、我們的時間會算進統計）</span>' + segHtml('category', categoryOptions(), data.category || '') + '</div>'
+    + '<div class="field"><span>類別（兩邊的家、我們的時間會算進統計）</span>' + segHtml('category', categoryOptions(), data.category || '') + '</div>'
     + '<label class="field"><span>備註</span><textarea name="note" rows="3" maxlength="2000">' + esc(data.note) + '</textarea></label>'
     + '<p class="hint">' + esc(hint) + '</p>'
     + '<div class="btns"><button type="submit" class="btn primary">儲存</button></div>'
@@ -1280,7 +1280,7 @@ function removeEvent(id) {
 
 function applyEvent(ev) {
   state.byId[ev.id] = ev;
-  // 回老家畫面的資料只放有類別、沒取消的活動
+  // 家人行程畫面的資料只放有類別、沒取消的活動
   if (state.family) {
     state.family.events = state.family.events.filter(function (e) { return e.id !== ev.id; });
     if (ev.category && ev.status !== STATUS.CANCELLED) { state.family.events.push(ev); }
@@ -1460,8 +1460,8 @@ function submitEdit(form) {
 }
 
 /**
- * 回老家撞到「我們的時間」（或反過來）時回傳提醒文字，沒撞到回傳空字串。
- * 看行事曆上已讀到的活動，加上「回老家」畫面讀過的資料
+ * 兩邊的家撞到「我們的時間」（或反過來）時回傳提醒文字，沒撞到回傳空字串。
+ * 看行事曆上已讀到的活動，加上「家人行程」畫面讀過的資料
  */
 function keepClash(data, selfId) {
   if (!isFamily(data.category) && data.category !== KEEP) { return ''; }
@@ -1479,7 +1479,7 @@ function keepClash(data, selfId) {
     if (clashes) { found = ev; }
   });
   if (!found) { return ''; }
-  const what = found.category === KEEP ? '我們的時間' : '回' + categoryLabel(found.category);
+  const what = categoryLabel(found.category);
   return '這幾天已經排了「' + what + '」：' + found.title + '（' + fmtWhen(found) + '）。';
 }
 
@@ -1670,7 +1670,7 @@ function deleteTask(id) {
   toast('已刪除');
 }
 
-/* 回老家：年度統計、節日規則、依規則產生安排 */
+/* 家人行程：年度統計、節日規則、依規則產生安排 */
 function openFamily() {
   if (!state.familyYear) {
     // 12 月通常在排明年的節，直接看明年
@@ -1710,7 +1710,7 @@ function familyFor(holiday, year) {
   return diff % 2 === 0 ? holiday.startFamily : otherFamily(holiday.startFamily);
 }
 
-/* 這一天有哪幾家的回老家活動（沒取消的） */
+/* 這一天有哪幾家的活動（沒取消的） */
 function familiesOn(day) {
   const found = {};
   state.family.events.forEach(function (ev) {
@@ -1737,15 +1737,17 @@ function planFor(year) {
   return items;
 }
 
-/* 一年裡每一類有幾天：多天的每天算一天，同一天同一類只算一次；另外記哪幾天已確認 */
+/* 一年裡每一類有幾次、幾天：一筆活動算一次（多天的也是一次）；天數多天的每天算一天、同一天同一類只算一次；另外記已確認的 */
 function familyDays(year) {
   const from = year + '-01-01';
   const to = year + '-12-31';
   const result = {};
-  [FAMILY1, FAMILY2, KEEP].forEach(function (c) { result[c] = { all: {}, confirmed: {} }; });
+  [FAMILY1, FAMILY2, KEEP].forEach(function (c) { result[c] = { all: {}, confirmed: {}, visits: {}, confirmedVisits: {} }; });
   state.family.events.forEach(function (ev) {
     const bucket = result[ev.category];
     if (!bucket || ev.startDate > to || ev.endDate < from) { return; }
+    bucket.visits[ev.id] = true;
+    if (ev.status === STATUS.CONFIRMED) { bucket.confirmedVisits[ev.id] = true; }
     let day = ev.startDate < from ? from : ev.startDate;
     const last = ev.endDate > to ? to : ev.endDate;
     while (day <= last) {
@@ -1777,7 +1779,8 @@ function renderFamilyStats(year) {
   const days = familyDays(year);
   const rows = [FAMILY1, FAMILY2, KEEP].map(function (c) {
     const total = Object.keys(days[c].all).length;
-    return { category: c, total: total, pending: total - Object.keys(days[c].confirmed).length };
+    const visits = Object.keys(days[c].visits).length;
+    return { category: c, total: total, visits: visits, pendingVisits: visits - Object.keys(days[c].confirmedVisits).length };
   });
   const max = Math.max(1, rows[0].total, rows[1].total, rows[2].total);
   let html = '<div class="stat-list">';
@@ -1788,7 +1791,7 @@ function renderFamilyStats(year) {
     html += '<div class="stat-row ' + colorClass + '">'
       + '<div class="stat-label">' + categoryIcon(row.category) + ' ' + esc(categoryLabel(row.category)) + '</div>'
       + '<div class="stat-bar"><span style="width:' + Math.round(row.total * 100 / max) + '%"></span></div>'
-      + '<div class="stat-num"><b>' + row.total + '</b> 天' + (row.pending ? '<small>（' + row.pending + ' 天還沒確認）</small>' : '') + '</div>'
+      + '<div class="stat-num"><b>' + row.visits + '</b> 次・<b>' + row.total + '</b> 天' + (row.pendingVisits ? '<small>（' + row.pendingVisits + ' 次還沒確認）</small>' : '') + '</div>'
       + '</div>';
   });
   html += '</div>';
@@ -1804,16 +1807,16 @@ function renderFamilyStats(year) {
       + '</div>';
   });
   html += '</div>';
-  html += '<p class="hint">怎麼算：選了類別、沒取消的活動；多天的每天算一天，同一天同一家只算一次。「還沒確認」是對方還沒按確認的。</p>';
+  html += '<p class="hint">怎麼算：選了類別、沒取消的活動。一筆活動算一次，多天的也只算一次；天數是每天各算一天，同一天同一家只算一次。兩家遠近不同時（例如一頓飯和一趟三天的旅程），要看次數還是天數由你們自己決定。「還沒確認」是對方還沒按確認的。</p>';
   return html;
 }
 
 function visitText(day) {
   const found = familiesOn(day);
   if (found[FAMILY1] && found[FAMILY2]) { return '兩邊都去'; }
-  if (found[FAMILY1]) { return '回' + state.families[0]; }
-  if (found[FAMILY2]) { return '回' + state.families[1]; }
-  return '還沒排';
+  if (found[FAMILY1]) { return state.families[0]; }
+  if (found[FAMILY2]) { return state.families[1]; }
+  return '沒有安排';
 }
 
 function ruleText(holiday, year) {
@@ -1829,7 +1832,7 @@ function ruleText(holiday, year) {
 }
 
 function renderHolidays(year) {
-  let html = '<p class="hint">輪流＝每年換一家；拆半＝當天一家、前一天另一家，每年對調；固定＝每年同一家；自由＝不自動排。改了規則兩個人都看得到。</p>';
+  let html = '<p class="hint">規則都是你們自己定，預設全部自由。輪流＝每年換一家；固定＝每年同一家；拆半＝當天一家、前一天另一家（兩家都住得近才適合）；自由＝不自動排。改了規則兩個人都看得到。</p>';
   html += '<div class="holiday-list">';
   state.family.holidays.forEach(function (holiday) {
     const date = holidayDate(holiday, year);
@@ -1847,7 +1850,7 @@ function renderHolidays(year) {
   const todo = plan.filter(function (item) { return !item.exists; });
   html += '<div class="section-title">依規則產生 ' + year + ' 年的安排</div>';
   if (plan.length === 0) {
-    return html + '<p class="empty-text">沒有要排的（規則都是自由，或日期還沒填）</p>';
+    return html + '<p class="empty-text">沒有要自動排的（規則都是自由，或日期還沒填）</p>';
   }
   html += '<div class="plan-list">';
   plan.forEach(function (item) {
@@ -1862,7 +1865,7 @@ function renderHolidays(year) {
   } else {
     html += '<p class="hint">這一年依規則要排的都排好了。</p>';
   }
-  html += '<p class="hint">「已排」是那天已經有回同一家的活動（自己排的也算）。日期沒填的節日不會產生，要到試算表「節日」分頁補那一年的欄位。</p>';
+  html += '<p class="hint">「已排」是那天已經有同一家的活動（自己排的也算）。產生的是一天的行程，要多待幾天就打開那筆改日期。日期沒填的節日不會產生，要到試算表「節日」分頁補那一年的欄位。</p>';
   return html;
 }
 
@@ -1912,7 +1915,7 @@ function renderHolidayEdit(name) {
     + '<label class="field"><span>從哪一年開始算（輪流、拆半才要填）</span>'
     + '<input type="number" name="startYear" min="2000" max="2100" inputmode="numeric" value="' + esc(holiday.startYear || state.familyYear) + '"></label>'
     + '<div class="field"><span>那一年（固定：每年）去哪一家</span>' + segHtml('startFamily', families, holiday.startFamily || FAMILY1) + '</div>'
-    + '<p class="hint">輪流：從那一年起每年換一家。拆半：當天給這一家、前一天給另一家，每年對調。固定：每年都是這一家。自由：不自動排。</p>'
+    + '<p class="hint">輪流：從那一年起每年換一家。固定：每年都是這一家。拆半：當天給這一家、前一天給另一家，每年對調（兩家都住得近才適合）。自由：不自動排。</p>'
     + '<div class="btns"><button type="submit" class="btn primary">儲存</button></div>'
     + '</form>';
 }

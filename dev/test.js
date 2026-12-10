@@ -408,8 +408,9 @@ test('回老家資料：節日含日期與固定日期；只回有類別、沒�
   assert.deepStrictEqual(res.events.map((e) => e.title).sort(), ['回老家', '我們的']);
   const eve = res.holidays.find((h) => h.name === '除夕');
   assert.deepStrictEqual(eve.dates, { 2027: '2027-02-05', 2028: '2028-01-25' });
-  assert.strictEqual(eve.rule, '輪流');
-  assert.strictEqual(eve.startFamily, '成員1家');
+  assert.strictEqual(eve.rule, '自由');
+  assert.strictEqual(eve.startFamily, '');
+  assert.ok(res.holidays.every((h) => h.rule === '自由' && h.note === ''));
   const father = res.holidays.find((h) => h.name === '父親節');
   assert.strictEqual(father.fixedDate, '08-08');
   assert.deepStrictEqual(father.dates, {});
