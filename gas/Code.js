@@ -56,30 +56,37 @@ const FAMILY2 = '成員2家';
 const KEEP = '保留';
 const CATEGORIES = [FAMILY1, FAMILY2, KEEP];
 
-/** 「節日」分頁的固定欄位；另外每一年一欄（表頭寫 2027、2028…），填那年的日期 */
+/** 「節日」分頁的固定欄位；另外每一年一欄（表頭寫 2027、2028…），填那年的日期。說明是兩個人自己寫的約定（純文字） */
 const HOLIDAY_COLUMNS = [
   ['name', '節日'],
-  ['rule', '規則'],
-  ['startYear', '起始年'],
-  ['startFamily', '起始年去'],
   ['fixedDate', '固定日期'],
   ['note', '說明'],
 ];
-const HOLIDAY_RULES = ['輪流', '拆半', '固定', '自由'];
 
 /**
- * 建「節日」分頁時預先填的節日與日期。規則一律先填自由，由兩個人自己決定。
- * 日期來源：人事行政總處 116 年辦公日曆表、中央氣象署 117 年日曆資料表；農曆節日每年不同，以後的年份要另外加
+ * 建「節日」分頁時預先填的國定假日與節日：每年同一天的填固定日期，其他的填 2027、2028 年的日期。
+ * 日期來源：人事行政總處 116 年辦公日曆表、中央氣象署 116、117 年日曆資料表；以後的年份要另外加
  */
 const DEFAULT_HOLIDAY_YEARS = ['2027', '2028'];
 const DEFAULT_HOLIDAYS = [
-  ['除夕', '自由', '', '', '', '', '2027-02-05', '2028-01-25'],
-  ['初一', '自由', '', '', '', '', '2027-02-06', '2028-01-26'],
-  ['初二', '自由', '', '', '', '', '2027-02-07', '2028-01-27'],
-  ['母親節', '自由', '', '', '', '', '2027-05-09', '2028-05-14'],
-  ['端午', '自由', '', '', '', '', '2027-06-09', '2028-05-28'],
-  ['父親節', '自由', '', '', '08-08', '', '', ''],
-  ['中秋', '自由', '', '', '', '', '2027-09-15', '2028-10-03'],
+  ['元旦', '01-01', '', '', ''],
+  ['小年夜', '', '', '2027-02-04', '2028-01-24'],
+  ['除夕', '', '', '2027-02-05', '2028-01-25'],
+  ['初一', '', '', '2027-02-06', '2028-01-26'],
+  ['初二', '', '', '2027-02-07', '2028-01-27'],
+  ['初三', '', '', '2027-02-08', '2028-01-28'],
+  ['和平紀念日', '02-28', '', '', ''],
+  ['兒童節', '04-04', '', '', ''],
+  ['清明', '', '', '2027-04-05', '2028-04-04'],
+  ['勞動節', '05-01', '', '', ''],
+  ['母親節', '', '', '2027-05-09', '2028-05-14'],
+  ['端午', '', '', '2027-06-09', '2028-05-28'],
+  ['父親節', '08-08', '', '', ''],
+  ['中秋', '', '', '2027-09-15', '2028-10-03'],
+  ['教師節', '09-28', '', '', ''],
+  ['國慶日', '10-10', '', '', ''],
+  ['光復節', '10-25', '', '', ''],
+  ['行憲紀念日', '12-25', '', '', ''],
 ];
 
 /** 「待辦」分頁的欄位；完成填 Y */
@@ -111,6 +118,7 @@ const SETTING_ROWS = [
   ['成員2', '老婆', '同上'],
   ['成員1的家', '老公家', '類別與統計上顯示的家名，例如張家。改名不影響舊資料'],
   ['成員2的家', '老婆家', '同上'],
+  ['家人約定', '', '家人行程的約定，純文字；網頁上「家人行程 → 節日」也可以改'],
   ['鑰匙', '', '執行 setup 時自動產生，沒有它網頁不能用。要換一組：清空這格再執行 setup，舊連結就失效，兩支手機都要點新連結'],
   ['秘密連結', '', '把這個網址傳給要用的人，手機點一次就會記住。執行 setup 會自動更新'],
 ];
@@ -164,17 +172,17 @@ function handleRequest(req) {
       SpreadsheetApp.flush();
       return result;
     }
-    if (req.action === 'holidaySave') {
-      const holiday = saveHoliday(ss, req.holiday || {});
+    if (req.action === 'holidayNote') {
+      const holiday = saveHolidayNote(ss, req.name, req.note);
       SpreadsheetApp.flush();
       return { ok: true, holiday: holiday };
     }
-    const table = readEvents(ss);
-    if (req.action === 'saveMany') {
-      const result = saveManyEvents(table, settings, who, req.events || []);
+    if (req.action === 'agreementSave') {
+      const agreement = saveAgreement(ss, req.text);
       SpreadsheetApp.flush();
-      return result;
+      return { ok: true, agreement: agreement };
     }
+    const table = readEvents(ss);
     let event;
     if (req.action === 'save') {
       event = saveEvent(table, settings, who, req);
@@ -234,7 +242,7 @@ function listEvents(ss, settings, who, req) {
 }
 
 /**
- * 「家人行程」畫面用：節日規則與日期，加上所有有類別、沒取消的活動（不限年份，給統計與歷年紀錄用）
+ * 「家人行程」畫面用：兩個人的約定、節日與日期，加上所有有類別、沒取消的活動（不限年份，給統計與歷年紀錄用）
  */
 function familyData(ss, settings) {
   const events = [];
@@ -244,7 +252,10 @@ function familyData(ss, settings) {
       events.push(ev);
     }
   });
-  return { ok: true, families: settings.families, today: todayString(), holidays: listHolidays(ss), events: events };
+  return {
+    ok: true, families: settings.families, agreement: settings.agreement, today: todayString(),
+    holidays: listHolidays(ss), events: events,
+  };
 }
 
 /**
@@ -274,33 +285,7 @@ function createEvent(table, who, input, logText) {
     log: appendLog('', who, logText),
   };
   writeRow(table, nextEmptyRow(table), null, created);
-  table.items.push({ row: 0, raw: null, data: created });
   return created;
-}
-
-/**
- * 一次新增多筆（依節日規則產生的安排）。同一天、同類別、同標題又沒取消的已經有了，就跳過不重複建
- */
-function saveManyEvents(table, settings, who, sources) {
-  if (sources.length === 0 || sources.length > 30) {
-    fail('一次要新增 1～30 筆');
-  }
-  const inputs = sources.map(function (source) { return cleanInput(source, settings); });
-  const created = [];
-  const skipped = [];
-  inputs.forEach(function (input) {
-    const exists = table.items.some(function (item) {
-      const ev = item.data;
-      return ev.status !== STATUS.CANCELLED && ev.startDate === input.startDate
-        && ev.category === input.category && ev.title === input.title;
-    });
-    if (exists) {
-      skipped.push(input.title + '（' + shortDate(input.startDate) + '）');
-    } else {
-      created.push(createEvent(table, who, input, '依節日規則新增'));
-    }
-  });
-  return { ok: true, events: created, skipped: skipped };
 }
 
 /**
@@ -598,7 +583,7 @@ function readSettings() {
     fail('「設定」分頁的成員1、成員2 要填兩個不同的名字，也不能叫「' + BOTH + '」');
   }
   const families = [map['成員1的家'] || members[0] + '家', map['成員2的家'] || members[1] + '家'];
-  const settings = { members: members, families: families, key: map['鑰匙'] || '' };
+  const settings = { members: members, families: families, agreement: map['家人約定'] || '', key: map['鑰匙'] || '' };
   cache.put(SETTINGS_CACHE_KEY, JSON.stringify(settings), SETTINGS_CACHE_SECONDS);
   return settings;
 }
@@ -698,40 +683,44 @@ function listHolidays(ss) {
 }
 
 /**
- * 改一個節日的規則（規則、起始年、起始年去哪家）；日期與其他欄位不動
+ * 改一個節日的說明（兩個人寫的約定）；日期不動
  */
-function saveHoliday(ss, source) {
+function saveHolidayNote(ss, name, note) {
   const table = readTable(ss, HOLIDAY_SHEET, HOLIDAY_COLUMNS);
-  const name = cleanText(source.name, 50);
+  const target = cleanText(name, 50);
   let item = null;
   table.items.forEach(function (candidate) {
-    if (candidate.data.name === name) {
+    if (candidate.data.name === target) {
       item = candidate;
     }
   });
   if (!item) {
-    fail('找不到節日「' + name + '」，請重新整理', 'STALE');
+    fail('找不到節日「' + target + '」，請重新整理', 'STALE');
   }
-  const rule = cleanText(source.rule, 10);
-  const startYear = cleanText(source.startYear, 4);
-  const startFamily = cleanText(source.startFamily, 20);
-  if (HOLIDAY_RULES.indexOf(rule) < 0) {
-    fail('規則只能選輪流、拆半、固定、自由');
-  }
-  if (rule !== '自由') {
-    if (startFamily !== FAMILY1 && startFamily !== FAMILY2) {
-      fail('要選從哪一家開始');
+  item.data.note = cleanText(note, 1000);
+  writeRow(table, item.row, item.raw, item.data);
+  return item.data;
+}
+
+/**
+ * 改「設定」分頁的家人約定，並清掉快取讓兩個人馬上看到
+ */
+function saveAgreement(ss, text) {
+  const sheet = ss.getSheetByName(SETTING_SHEET);
+  const values = sheet.getDataRange().getDisplayValues();
+  let row = 0;
+  values.forEach(function (line, index) {
+    if (String(line[0]).trim() === '家人約定') {
+      row = index + 1;
     }
-    if (rule !== '固定' && !/^\d{4}$/.test(startYear)) {
-      fail('起始年要填四位數的年份，例如 2027');
-    }
+  });
+  if (!row) {
+    fail('「設定」分頁沒有「家人約定」這一列，請重新整理', 'STALE');
   }
-  const holiday = item.data;
-  holiday.rule = rule;
-  holiday.startYear = rule === '自由' || rule === '固定' ? '' : startYear;
-  holiday.startFamily = rule === '自由' ? '' : startFamily;
-  writeRow(table, item.row, item.raw, holiday);
-  return holiday;
+  const agreement = cleanText(text, 3000);
+  sheet.getRange(row, 2, 1, 1).setValues([[agreement]]);
+  CacheService.getScriptCache().remove(SETTINGS_CACHE_KEY);
+  return agreement;
 }
 
 /**
@@ -994,11 +983,11 @@ function setupTaskSheet(ss) {
 }
 
 /**
- * 沒有「節日」分頁就建一個，並填入預設的節日與 2027、2028 年的日期（規則都是自由）；已經有的只補缺的欄位
+ * 沒有「節日」分頁就建一個，並填入預設的節日與 2027、2028 年的日期；已經有的只補缺的欄位
  */
 function setupHolidaySheet(ss) {
   let sheet = ss.getSheetByName(HOLIDAY_SHEET);
-  const wide = { '節日': 80, '說明': 300, '起始年去': 90 };
+  const wide = { '節日': 90, '說明': 300 };
   if (sheet) {
     setupHeader(sheet, HOLIDAY_COLUMNS, wide);
     return;

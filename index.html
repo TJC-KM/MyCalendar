@@ -338,26 +338,21 @@ textarea { resize: vertical; }
 .cat-f1 { --c: var(--m1); }
 .cat-f2 { --c: var(--m2); }
 .cat-keep { --c: var(--ok); }
-.holiday-list, .plan-list { display: flex; flex-direction: column; gap: 6px; }
-.holiday-row {
-  display: grid; grid-template-columns: 4.5em auto 1fr; gap: 2px 10px; align-items: baseline;
-  padding: 8px 12px; background: var(--bg); border-radius: 10px; font-size: 15px;
-}
-.holiday-row .when { color: var(--muted); }
-.holiday-row .visit { text-align: right; font-weight: 600; }
-.holiday-row small { grid-column: 2 / -1; color: var(--muted); text-align: right; }
+.holiday-list { display: flex; flex-direction: column; gap: 6px; }
 .holiday-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .holiday-head { display: flex; align-items: center; gap: 10px; }
 .holiday-head b { font-size: 17px; }
 .holiday-head .when { color: var(--muted); font-size: 15px; }
 .holiday-head .btn { margin-left: auto; }
-.holiday-rule { margin-top: 4px; font-size: 15px; }
-.plan-row { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; background: var(--bg); border-radius: 10px; font-size: 15px; }
-.plan-row .when { color: var(--muted); flex: none; width: 6.5em; }
-.plan-row .what { flex: 1; min-width: 0; }
-.plan-row small { color: var(--accent); font-weight: 600; }
-.plan-row.done { opacity: .55; }
-.plan-row.done small { color: var(--muted); }
+.holiday-line { display: grid; grid-template-columns: 1fr auto 40px; align-items: center; gap: 10px; }
+.h-name, .h-visit { display: flex; flex-direction: column; min-width: 0; }
+.h-name b { font-size: 16px; }
+.h-name span, .h-visit small { font-size: 13px; color: var(--muted); }
+.h-visit { text-align: right; }
+.note-btn { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 18px; cursor: pointer; }
+.holiday-card { padding: 8px 10px 8px 12px; }
+.agreement-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--accent-bg); }
+.agreement-text { margin-top: 6px; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
 .section-title { font-size: 15px; color: var(--muted); margin: 20px 0 6px; }
 .log { display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
 .log div { background: var(--bg); border-radius: 8px; padding: 6px 10px; word-break: break-word; }
@@ -1005,7 +1000,7 @@ function renderSheet(force) {
     return;
   }
   // 編輯表單已經開著就不重畫，免得打到一半的字不見
-  const isForm = view.type === 'edit' || view.type === 'taskEdit' || view.type === 'holidayEdit';
+  const isForm = view.type === 'edit' || view.type === 'taskEdit' || view.type === 'noteEdit';
   if (!force && isForm && el.dataset.view === viewKey(view)) { return; }
   const oldMessage = $('#msg') ? $('#msg').value : '';
   const oldTaskText = $('#taskText') ? $('#taskText').value : '';
@@ -1038,9 +1033,9 @@ function renderSheet(force) {
   } else if (view.type === 'family') {
     title = '家人行程';
     body = renderFamily();
-  } else if (view.type === 'holidayEdit') {
-    title = '「' + view.id + '」的規則';
-    body = renderHolidayEdit(view.id);
+  } else if (view.type === 'noteEdit') {
+    title = view.id ? '「' + view.id + '」的說明' : '我們的約定';
+    body = renderNoteEdit(view.id);
   }
   const back = state.stack.length > 1
     ? '<button class="icon-btn" data-act="back" aria-label="返回">‹</button>'
@@ -1679,10 +1674,10 @@ function deleteTask(id) {
   toast('已刪除');
 }
 
-/* 家人行程：年度統計、節日規則、依規則產生安排 */
+/* 家人行程：年度統計、節日的歷年紀錄、兩個人寫的約定（純文字，不自動排） */
 function openFamily() {
   if (!state.familyYear) {
-    // 12 月通常在排明年的節，直接看明年
+    // 12 月通常在看明年的節，直接看明年
     const year = Number(state.today.slice(0, 4));
     state.familyYear = state.today.slice(5, 7) === '12' ? year + 1 : year;
   }
@@ -1694,7 +1689,7 @@ async function loadFamily() {
   busy(1);
   try {
     const res = await api('family', {});
-    state.family = { holidays: res.holidays, events: res.events };
+    state.family = { holidays: res.holidays, events: res.events, agreement: res.agreement || '' };
     if (res.families) { state.families = res.families; }
     renderSheet(false);
   } catch (err) {
@@ -1710,15 +1705,6 @@ function holidayDate(holiday, year) {
   return '';
 }
 
-/* 依規則，這一年的節日當天輪到哪一家；自由或規則沒填完整回傳空字串 */
-function familyFor(holiday, year) {
-  if (holiday.rule === '固定') { return holiday.startFamily; }
-  if (holiday.rule !== '輪流' && holiday.rule !== '拆半') { return ''; }
-  if (!holiday.startFamily || !/^\d{4}$/.test(holiday.startYear)) { return ''; }
-  const diff = Math.abs(year - Number(holiday.startYear));
-  return diff % 2 === 0 ? holiday.startFamily : otherFamily(holiday.startFamily);
-}
-
 /* 這一天有哪幾家的活動（沒取消的） */
 function familiesOn(day) {
   const found = {};
@@ -1728,30 +1714,12 @@ function familiesOn(day) {
   return found;
 }
 
-/* 依規則算出這一年要排的活動；那天已經有回同一家的活動就標成已排 */
-function planFor(year) {
-  const items = [];
-  state.family.holidays.forEach(function (holiday) {
-    const date = holidayDate(holiday, year);
-    const main = familyFor(holiday, year);
-    if (!date || !main) { return; }
-    items.push({ startDate: date, category: main, title: holiday.name + '・' + categoryLabel(main) });
-    if (holiday.rule === '拆半') {
-      const other = otherFamily(main);
-      items.push({ startDate: addDays(date, -1), category: other, title: holiday.name + '（前一天）・' + categoryLabel(other) });
-    }
-  });
-  items.forEach(function (item) { item.exists = Boolean(familiesOn(item.startDate)[item.category]); });
-  items.sort(function (a, b) { return a.startDate < b.startDate ? -1 : 1; });
-  return items;
-}
-
 /* 一年裡每一類有幾次、幾天：一筆活動算一次（多天的也是一次）；天數多天的每天算一天、同一天同一類只算一次；另外記已確認的 */
 function familyDays(year) {
   const from = year + '-01-01';
   const to = year + '-12-31';
   const result = {};
-  [FAMILY1, FAMILY2, KEEP].forEach(function (c) { result[c] = { all: {}, confirmed: {}, visits: {}, confirmedVisits: {} }; });
+  [FAMILY1, FAMILY2, KEEP].forEach(function (c) { result[c] = { all: {}, visits: {}, confirmedVisits: {} }; });
   state.family.events.forEach(function (ev) {
     const bucket = result[ev.category];
     if (!bucket || ev.startDate > to || ev.endDate < from) { return; }
@@ -1761,7 +1729,6 @@ function familyDays(year) {
     const last = ev.endDate > to ? to : ev.endDate;
     while (day <= last) {
       bucket.all[day] = true;
-      if (ev.status === STATUS.CONFIRMED) { bucket.confirmed[day] = true; }
       day = addDays(day, 1);
     }
   });
@@ -1773,7 +1740,7 @@ function renderFamily() {
   const html = '<div class="family-top">'
     + '<div class="tabs">'
     + '<button data-act="family-tab" data-tab="stats" class="' + (state.familyTab === 'stats' ? 'on' : '') + '">統計</button>'
-    + '<button data-act="family-tab" data-tab="holidays" class="' + (state.familyTab === 'holidays' ? 'on' : '') + '">節日規則</button>'
+    + '<button data-act="family-tab" data-tab="holidays" class="' + (state.familyTab === 'holidays' ? 'on' : '') + '">節日</button>'
     + '</div>'
     + '<div class="year-nav"><button class="icon-btn" data-act="family-year" data-dir="-1" aria-label="前一年">‹</button>'
     + '<b>' + year + ' 年</b>'
@@ -1787,9 +1754,13 @@ function renderFamily() {
 function renderFamilyStats(year) {
   const days = familyDays(year);
   const rows = [FAMILY1, FAMILY2, KEEP].map(function (c) {
-    const total = Object.keys(days[c].all).length;
     const visits = Object.keys(days[c].visits).length;
-    return { category: c, total: total, visits: visits, pendingVisits: visits - Object.keys(days[c].confirmedVisits).length };
+    return {
+      category: c,
+      total: Object.keys(days[c].all).length,
+      visits: visits,
+      pendingVisits: visits - Object.keys(days[c].confirmedVisits).length,
+    };
   });
   const max = Math.max(1, rows[0].total, rows[1].total, rows[2].total);
   let html = '<div class="stat-list">';
@@ -1800,19 +1771,8 @@ function renderFamilyStats(year) {
     html += '<div class="stat-row ' + colorClass + '">'
       + '<div class="stat-label">' + categoryIcon(row.category) + ' ' + esc(categoryLabel(row.category)) + '</div>'
       + '<div class="stat-bar"><span style="width:' + Math.round(row.total * 100 / max) + '%"></span></div>'
-      + '<div class="stat-num"><b>' + row.visits + '</b> 次・<b>' + row.total + '</b> 天' + (row.pendingVisits ? '<small>（' + row.pendingVisits + ' 次還沒確認）</small>' : '') + '</div>'
-      + '</div>';
-  });
-  html += '</div>';
-
-  html += '<div class="section-title">' + year + ' 年的節日</div><div class="holiday-list">';
-  state.family.holidays.forEach(function (holiday) {
-    const date = holidayDate(holiday, year);
-    const lastYear = holidayDate(holiday, year - 1);
-    html += '<div class="holiday-row"><b>' + esc(holiday.name) + '</b>'
-      + '<span class="when">' + (date ? esc(fmtDay(date)) : '日期還沒填') + '</span>'
-      + '<span class="visit">' + esc(date ? visitText(date) : '—') + '</span>'
-      + (lastYear ? '<small>前一年：' + esc(visitText(lastYear)) + '</small>' : '')
+      + '<div class="stat-num"><b>' + row.visits + '</b> 次・<b>' + row.total + '</b> 天'
+      + (row.pendingVisits ? '<small>（' + row.pendingVisits + ' 次還沒確認）</small>' : '') + '</div>'
       + '</div>';
   });
   html += '</div>';
@@ -1822,88 +1782,38 @@ function renderFamilyStats(year) {
 
 function visitText(day) {
   const found = familiesOn(day);
-  if (found[FAMILY1] && found[FAMILY2]) { return '兩邊都去'; }
+  if (found[FAMILY1] && found[FAMILY2]) { return '兩邊都有'; }
   if (found[FAMILY1]) { return state.families[0]; }
   if (found[FAMILY2]) { return state.families[1]; }
   return '沒有安排';
 }
 
-function ruleText(holiday, year) {
-  const main = familyFor(holiday, year);
-  if (holiday.rule === '固定' && main) { return '固定：每年' + categoryLabel(main); }
-  if (holiday.rule === '輪流' && main) {
-    return '輪流：' + year + ' 年' + categoryLabel(main) + '，下一年換' + categoryLabel(otherFamily(main));
-  }
-  if (holiday.rule === '拆半' && main) {
-    return '拆半：' + year + ' 年當天' + categoryLabel(main) + '、前一天' + categoryLabel(otherFamily(main)) + '，下一年對調';
-  }
-  return '自由：不自動排';
-}
-
 function renderHolidays(year) {
-  let html = '<p class="hint">規則都是你們自己定，預設全部自由。輪流＝每年換一家；固定＝每年同一家；拆半＝當天一家、前一天另一家（兩家都住得近才適合）；自由＝不自動排。改了規則兩個人都看得到。</p>';
-  html += '<div class="holiday-list">';
+  const agreement = state.family.agreement;
+  let html = '<div class="agreement-card">'
+    + '<div class="holiday-head"><b>我們的約定</b>'
+    + '<button class="btn small" data-act="note-edit" data-name="">編輯</button></div>'
+    + (agreement
+      ? '<div class="agreement-text">' + esc(agreement) + '</div>'
+      : '<div class="hint">還沒寫。可以寫例如：春節、中秋怎麼安排；一年去花蓮幾趟；台中多久吃一次飯；每個連假至少留幾天給自己。</div>')
+    + '</div>';
+
+  html += '<div class="section-title">' + year + ' 年的節日（✎ 可以寫每個節日的說明）</div><div class="holiday-list">';
   state.family.holidays.forEach(function (holiday) {
     const date = holidayDate(holiday, year);
-    html += '<div class="holiday-card">'
-      + '<div class="holiday-head"><b>' + esc(holiday.name) + '</b>'
-      + '<span class="when">' + (date ? esc(fmtDay(date)) : year + ' 年的日期還沒填') + '</span>'
-      + '<button class="btn small" data-act="holiday-edit" data-name="' + esc(holiday.name) + '">改規則</button></div>'
-      + '<div class="holiday-rule">' + esc(ruleText(holiday, year)) + '</div>'
-      + (holiday.note ? '<div class="hint">' + esc(holiday.note) + '</div>' : '')
+    const lastYear = holidayDate(holiday, year - 1);
+    html += '<div class="holiday-card"><div class="holiday-line">'
+      + '<div class="h-name"><b>' + esc(holiday.name) + '</b><span>' + (date ? esc(fmtDay(date)) : '日期還沒填') + '</span></div>'
+      + '<div class="h-visit"><b>' + esc(date ? visitText(date) : '—') + '</b>'
+      + (lastYear ? '<small>前一年：' + esc(visitText(lastYear)) + '</small>' : '') + '</div>'
+      + '<button class="note-btn" data-act="note-edit" data-name="' + esc(holiday.name) + '" aria-label="寫' + esc(holiday.name) + '的說明">✎</button>'
+      + '</div>'
+      + (holiday.note ? '<div class="agreement-text">' + esc(holiday.note) + '</div>' : '')
       + '</div>';
   });
   html += '</div>';
-
-  const plan = planFor(year);
-  const todo = plan.filter(function (item) { return !item.exists; });
-  html += '<div class="section-title">依規則產生 ' + year + ' 年的安排</div>';
-  if (plan.length === 0) {
-    return html + '<p class="empty-text">沒有要自動排的（規則都是自由，或日期還沒填）</p>';
-  }
-  html += '<div class="plan-list">';
-  plan.forEach(function (item) {
-    html += '<div class="plan-row' + (item.exists ? ' done' : '') + '">'
-      + '<span class="when">' + esc(fmtDay(item.startDate)) + '</span>'
-      + '<span class="what">' + categoryIcon(item.category) + ' ' + esc(item.title) + '</span>'
-      + '<small>' + (item.exists ? '已排' : '會新增') + '</small></div>';
-  });
-  html += '</div>';
-  if (todo.length > 0) {
-    html += '<div class="btns"><button class="btn primary" data-act="plan-create">建立 ' + todo.length + ' 筆，請' + esc(otherName()) + '確認</button></div>';
-  } else {
-    html += '<p class="hint">這一年依規則要排的都排好了。</p>';
-  }
-  html += '<p class="hint">「已排」是那天已經有同一家的活動（自己排的也算）。產生的是一天的行程，要多待幾天就打開那筆改日期。日期沒填的節日不會產生，要到試算表「節日」分頁補那一年的欄位。</p>';
+  html += '<p class="hint">某一天在哪一家，是看那天有沒有選了那一家的活動。日期沒填的年份要到試算表「節日」分頁補那一年的欄位；要加別的日子（例如生日）也在那裡加一列。</p>';
   return html;
-}
-
-let creatingPlan = false;
-async function createPlan() {
-  if (creatingPlan) { return; }
-  const year = state.familyYear;
-  const todo = planFor(year).filter(function (item) { return !item.exists; });
-  if (todo.length === 0) { return; }
-  if (!window.confirm('要建立 ' + todo.length + ' 筆 ' + year + ' 年的節日安排嗎？建立後會請' + otherName() + '確認。')) { return; }
-  creatingPlan = true;
-  busy(1);
-  try {
-    const events = todo.map(function (item) {
-      return {
-        title: item.title, startDate: item.startDate, endDate: item.startDate, startTime: '', endTime: '',
-        period: '', who: BOTH, category: item.category, note: '依節日規則產生',
-      };
-    });
-    const res = await api('saveMany', { events: events });
-    res.events.forEach(function (ev) { applyEvent(ev); });
-    toast('已建立 ' + res.events.length + ' 筆' + (res.skipped.length ? '，' + res.skipped.length + ' 筆已經有了' : ''));
-    renderSheet(true);
-  } catch (err) {
-    handleError(err);
-  } finally {
-    creatingPlan = false;
-    busy(-1);
-  }
 }
 
 function findHoliday(name) {
@@ -1914,53 +1824,47 @@ function findHoliday(name) {
   return null;
 }
 
-function renderHolidayEdit(name) {
-  const holiday = findHoliday(name);
-  if (!holiday) { return '<p class="empty-text">找不到這個節日</p>'; }
-  const rules = ['輪流', '拆半', '固定', '自由'].map(function (r) { return { value: r, label: r }; });
-  const families = [{ value: FAMILY1, label: state.families[0] }, { value: FAMILY2, label: state.families[1] }];
-  return '<form id="holidayForm" autocomplete="off">'
-    + '<div class="field"><span>規則</span>' + segHtml('rule', rules, holiday.rule || '自由') + '</div>'
-    + '<label class="field"><span>從哪一年開始算（輪流、拆半才要填）</span>'
-    + '<input type="number" name="startYear" min="2000" max="2100" inputmode="numeric" value="' + esc(holiday.startYear || state.familyYear) + '"></label>'
-    + '<div class="field"><span>那一年（固定：每年）去哪一家</span>' + segHtml('startFamily', families, holiday.startFamily || FAMILY1) + '</div>'
-    + '<p class="hint">輪流：從那一年起每年換一家。固定：每年都是這一家。拆半：當天給這一家、前一天給另一家，每年對調（兩家都住得近才適合）。自由：不自動排。</p>'
+/* 編輯文字：name 空白是「我們的約定」，有名字是那個節日的說明 */
+function renderNoteEdit(name) {
+  let text = '';
+  let label = '我們的約定';
+  if (name) {
+    const holiday = findHoliday(name);
+    if (!holiday) { return '<p class="empty-text">找不到這個節日</p>'; }
+    text = holiday.note;
+    label = name + '的說明';
+  } else if (state.family) {
+    text = state.family.agreement;
+  }
+  return '<form id="noteForm" autocomplete="off">'
+    + '<label class="field"><span>' + esc(label) + '（兩個人都看得到、都能改）</span>'
+    + '<textarea name="note" rows="' + (name ? 4 : 8) + '" maxlength="' + (name ? 1000 : 3000) + '">' + esc(text) + '</textarea></label>'
     + '<div class="btns"><button type="submit" class="btn primary">儲存</button></div>'
     + '</form>';
 }
 
-let savingHoliday = false;
-async function submitHoliday(form) {
-  if (savingHoliday) { return; }
+let savingNote = false;
+async function submitNote(form) {
+  if (savingNote) { return; }
   const view = state.stack[state.stack.length - 1];
-  const checkedRule = form.querySelector('input[name=rule]:checked');
-  const checkedFamily = form.querySelector('input[name=startFamily]:checked');
-  const data = {
-    name: view.id,
-    rule: checkedRule ? checkedRule.value : '自由',
-    startYear: form.elements.startYear.value.trim(),
-    startFamily: checkedFamily ? checkedFamily.value : '',
-  };
-  if ((data.rule === '輪流' || data.rule === '拆半') && !/^\d{4}$/.test(data.startYear)) {
-    toast('起始年要填四位數的年份，例如 2027', true);
-    return;
-  }
-  savingHoliday = true;
+  const text = form.elements.note.value.trim();
+  savingNote = true;
   busy(1);
   try {
-    const res = await api('holidaySave', { holiday: data });
-    const holiday = findHoliday(data.name);
-    if (holiday) {
-      holiday.rule = res.holiday.rule;
-      holiday.startYear = res.holiday.startYear;
-      holiday.startFamily = res.holiday.startFamily;
+    if (view.id) {
+      const res = await api('holidayNote', { name: view.id, note: text });
+      const holiday = findHoliday(view.id);
+      if (holiday) { holiday.note = res.holiday.note; }
+    } else {
+      const res = await api('agreementSave', { text: text });
+      if (state.family) { state.family.agreement = res.agreement; }
     }
     toast('已儲存');
     backSheet();
   } catch (err) {
     handleError(err);
   } finally {
-    savingHoliday = false;
+    savingNote = false;
     busy(-1);
   }
 }
@@ -2118,8 +2022,7 @@ document.addEventListener('click', function (e) {
   if (act === 'family') { openFamily(); return; }
   if (act === 'family-tab') { state.familyTab = target.dataset.tab; renderSheet(true); return; }
   if (act === 'family-year') { state.familyYear += Number(target.dataset.dir); renderSheet(true); return; }
-  if (act === 'holiday-edit') { openSheet({ type: 'holidayEdit', id: target.dataset.name }); return; }
-  if (act === 'plan-create') { createPlan(); return; }
+  if (act === 'note-edit') { openSheet({ type: 'noteEdit', id: target.dataset.name }); return; }
   if (act === 'task-toggle') { toggleTask(target.dataset.task); return; }
   if (act === 'task-edit') {
     if (!taskIsBusy(target.dataset.task)) { openSheet({ type: 'taskEdit', id: target.dataset.task }); }
@@ -2164,7 +2067,7 @@ document.addEventListener('submit', function (e) {
   if (e.target.id === 'editForm') { submitEdit(e.target); }
   if (e.target.id === 'taskQuick') { addTask(e.target); }
   if (e.target.id === 'taskForm') { submitTask(e.target); }
-  if (e.target.id === 'holidayForm') { submitHoliday(e.target); }
+  if (e.target.id === 'noteForm') { submitNote(e.target); }
 });
 
 document.addEventListener('change', function (e) {
