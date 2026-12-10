@@ -1719,11 +1719,8 @@ function deleteTask(id) {
 
 /* 家人行程：年度統計、節日的歷年紀錄、兩個人寫的約定（純文字，不自動排） */
 function openFamily() {
-  if (!state.familyYear) {
-    // 12 月通常在看明年的節，直接看明年
-    const year = Number(state.today.slice(0, 4));
-    state.familyYear = state.today.slice(5, 7) === '12' ? year + 1 : year;
-  }
+  // 每次打開都先看今年，要看明年的節日按 ›
+  state.familyYear = Number(state.today.slice(0, 4));
   openSheet({ type: 'family' });
   loadFamily();
 }
