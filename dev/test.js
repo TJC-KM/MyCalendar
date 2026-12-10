@@ -524,6 +524,19 @@ test('長輩連結：節日紀錄兩家都看得到，含節日說明', () => {
   assert.strictEqual(res.holidays.find((h) => h.name === '元旦').years.find((y) => y.year === 2027).at, '');
 });
 
+test('長輩連結：碰到節日的行程給日期和哪一家（兩家都有、不給標題），沒碰到節日的、取消的不給', () => {
+  const gas = freshGas();
+  gas.context.todayString = () => '2027-01-10';
+  const mk = (title, start, end, category) => call(gas, A, 'save', { event: Object.assign({}, base, { title, startDate: start, endDate: end, category }) }).event;
+  mk('春節去另一邊', '2027-02-07', '2027-02-10', '成員2家');
+  mk('平常吃飯', '2027-03-10', '2027-03-10', '成員1家');
+  const gone = mk('取消的除夕', '2027-02-05', '2027-02-05', '成員1家');
+  call(gas, A, 'cancel', { id: gone.id, baseUpdatedAt: gone.updatedAt });
+  const res = view(gas, familyKey(gas, 1));
+  assert.deepStrictEqual(res.trips, [{ startDate: '2027-02-07', endDate: '2027-02-10', at: '成員2家' }]);
+  assert.ok(!JSON.stringify(res).includes('春節去另一邊'), '長輩看得到另一家的標題');
+});
+
 test('換長輩連結：舊的馬上不能用，新的可以；只換那一家', () => {
   const gas = freshGas();
   const old1 = familyKey(gas, 1);

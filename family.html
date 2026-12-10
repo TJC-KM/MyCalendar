@@ -107,6 +107,10 @@ h2 { font-size: 21px; margin: 28px 0 10px; }
 // 跟 index.html 用同一個 GAS 網址
 const API_URL = 'https://script.google.com/macros/s/AKfycbyyBknveyfj5RJhzzNrBOxCSrssbnPPQRrCMwsKwYVSJwxqBISvbg6tpzkU2c_Gz34/exec';
 const STORE_KEY = 'mycal.family.v1';
+// 政府行事曆（跟 index.html 同一份），用來找連假裡的補假；載不到就不列補假
+const GOV_CALENDAR_URL = 'https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/';
+const govByDay = {};
+let lastData = null;
 
 function apiUrl() {
   // 本機測試才允許用網址參數換後端
@@ -178,19 +182,82 @@ function yearTitle(year, today) {
   return year + ' 年' + (label ? '<small>' + label + '</small>' : '');
 }
 
+function pad(n) { return n < 10 ? '0' + n : String(n); }
+function addDays(s, n) {
+  const d = parseDay(s);
+  d.setDate(d.getDate() + n);
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+
+function loadGovYears() {
+  const thisYear = new Date().getFullYear();
+  for (let year = thisYear - 2; year <= thisYear + 1; year++) {
+    fetch(GOV_CALENDAR_URL + year + '.json').then(function (res) {
+      return res.ok ? res.json() : null;
+    }).then(function (list) {
+      if (!Array.isArray(list)) { return; }
+      list.forEach(function (d) {
+        govByDay[d.date.slice(0, 4) + '-' + d.date.slice(4, 6) + '-' + d.date.slice(6, 8)] = d;
+      });
+      if (lastData) { render(lastData); }
+    }).catch(function () { /* 沒有政府行事曆就不列補假 */ });
+  }
+}
+
+/* 跟這一天連在一起的放假日（含週末）裡的補假，例如春節後面的補假 */
+function makeupDaysNear(day) {
+  const found = [];
+  [-1, 1].forEach(function (step) {
+    let d = addDays(day, step);
+    while (govByDay[d] && govByDay[d].isHoliday) {
+      if (String(govByDay[d].description || '').indexOf('補假') >= 0) { found.push(d); }
+      d = addDays(d, step);
+    }
+  });
+  return found;
+}
+
+/* 那一天在哪一家：跟後端算節日的方式一樣 */
+function tripAt(trips, day) {
+  let one = false;
+  let two = false;
+  (trips || []).forEach(function (t) {
+    if (t.startDate <= day && t.endDate >= day) {
+      if (t.at === '成員1家') { one = true; } else { two = true; }
+    }
+  });
+  if (one && two) { return '兩邊'; }
+  if (one) { return '成員1家'; }
+  return two ? '成員2家' : '';
+}
+
 /*
- * 按年份整理：只列有寫原則、或哪一年有去哪一家的節日。
+ * 按年份整理：只列有寫原則、或哪一年有去哪一家的節日，和跟它們連在一起的補假。
  * 過去沒有紀錄的不列（多半是開始用行事曆以前），還沒到的列「還沒排」。新的年份在上面，同一年依日期
  */
-function holidayYears(holidays, today) {
-  const byYear = {};
-  holidays.forEach(function (holiday) {
+function holidayYears(data) {
+  const today = data.today;
+  const rows = [];
+  data.holidays.forEach(function (holiday) {
     if (!holiday.note && !holiday.years.some(function (y) { return y.at; })) { return; }
     holiday.years.forEach(function (y) {
       if (!y.at && y.date < today) { return; }
-      if (!byYear[y.year]) { byYear[y.year] = []; }
-      byYear[y.year].push({ name: holiday.name, date: y.date, at: y.at });
+      rows.push({ name: holiday.name, date: y.date, at: y.at });
     });
+  });
+  rows.slice().forEach(function (row) {
+    makeupDaysNear(row.date).forEach(function (day) {
+      if (rows.some(function (r) { return r.date === day; })) { return; }
+      const at = tripAt(data.trips, day);
+      if (!at && day < today) { return; }
+      rows.push({ name: '補假', date: day, at: at });
+    });
+  });
+  const byYear = {};
+  rows.forEach(function (row) {
+    const year = row.date.slice(0, 4);
+    if (!byYear[year]) { byYear[year] = []; }
+    byYear[year].push(row);
   });
   return Object.keys(byYear).sort().reverse().map(function (year) {
     const rows = byYear[year].sort(function (a, b) { return a.date < b.date ? -1 : 1; });
@@ -214,7 +281,7 @@ function holidayRules(holidays) {
 }
 
 function renderHolidays(data) {
-  const years = holidayYears(data.holidays, data.today);
+  const years = holidayYears(data);
   const rules = holidayRules(data.holidays);
   if (years.length === 0 && rules.length === 0) {
     return '<p class="empty">還沒有紀錄。</p>';
@@ -240,6 +307,7 @@ function renderHolidays(data) {
 }
 
 function render(data) {
+  lastData = data;
   const mine = data.family === '成員1家' ? data.families[0] : data.families[1];
   let html = '<h1>家人行程</h1><p class="sub">' + esc(mine) + '　只能看，不能改</p>';
 
@@ -296,6 +364,7 @@ async function load() {
   }
 }
 
+loadGovYears();
 load();
 </script>
 </body>

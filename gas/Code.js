@@ -304,7 +304,8 @@ function familyData(ss, settings) {
 
 /**
  * 長輩的唯讀連結：用那一家的鑰匙，只回傳給家人看的約定、節日紀錄（兩家都看得到）、
- * 要去這一家的行程（待確認的也回，標還沒確認）。統計、我們的時間、一般活動、留言與備註都不回
+ * 要去這一家的行程（待確認的也回，標還沒確認）、碰到節日的行程（兩家都有，只有日期和哪一家）。
+ * 統計、我們的時間、一般活動、留言與備註都不回
  */
 function familyView(settings, req) {
   const key = String(req.familyKey || '').trim();
@@ -331,19 +332,27 @@ function familyView(settings, req) {
       };
     });
   const thisYear = Number(today.slice(0, 4));
+  const holidayDays = [];
   const holidays = listHolidays(ss).map(function (holiday) {
     const years = [];
     for (let year = thisYear - 2; year <= thisYear + 1; year++) {
       const date = holidayDateOf(holiday, year);
       if (date) {
         years.push({ year: year, date: date, at: familyOn(visits, date) });
+        holidayDays.push(date);
       }
     }
     return { name: holiday.name, note: holiday.note, years: years };
   }).filter(function (holiday) { return holiday.years.length > 0; });
+  // 有碰到節日的行程，只給日期和哪一家（不給標題）：長輩頁用來看連假裡的補假在哪一家
+  const trips = visits.filter(function (ev) {
+    return holidayDays.some(function (day) { return ev.startDate <= day && ev.endDate >= day; });
+  }).map(function (ev) {
+    return { startDate: ev.startDate, endDate: ev.endDate, at: ev.category };
+  });
   return {
     ok: true, today: today, family: mine, families: settings.families,
-    agreement: settings.agreement, upcoming: upcoming, holidays: holidays,
+    agreement: settings.agreement, upcoming: upcoming, holidays: holidays, trips: trips,
   };
 }
 
